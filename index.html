@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; frame-ancestors 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://cdn.jsdelivr.net; media-src 'self' blob:;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://cdn.jsdelivr.net; media-src 'self' blob:;">
   <meta name="referrer" content="no-referrer">
   <link rel="stylesheet" href="css/styles.css">
   <script>
@@ -61,14 +61,14 @@
     <div class="bloqueo-card">
       <div class="bloqueo-icono">🔑</div>
       <div class="bloqueo-titulo">Kerix Chat</div>
-      <div class="bloqueo-subtitulo">Introduce tu PIN de seguridad para acceder al entorno seguro</div>
-      <input type="password" id="pinAccesoInput" placeholder="••••••••" maxlength="8" autocomplete="off" autocorrect="off" spellcheck="false" inputmode="text">
+      <div class="bloqueo-subtitulo">Introduce tu PIN de acceso para entrar. (El PIN de chat es distinto y se ve dentro de la app).</div>
+      <input type="password" id="pinAccesoInput" placeholder="••••" maxlength="8" autocomplete="off" autocorrect="off" spellcheck="false" inputmode="numeric">
       <div id="errorPIN">❌ PIN de acceso incorrecto</div>
       
       <div class="bloqueo-acciones">
         <button id="btnDesbloquear" class="bloqueo-btn bloqueo-btn-primary">Desbloquear</button>
         <button id="btnConfigPIN" class="bloqueo-btn bloqueo-btn-warning">Configurar PIN nuevo</button>
-        <button id="btnRecuperar" class="bloqueo-btn bloqueo-btn-secondary">Olvidé mi PIN</button>
+        <button id="btnRecuperar" class="bloqueo-btn bloqueo-btn-secondary">Olvidé mi PIN de acceso</button>
         <button id="btnReset" class="bloqueo-btn bloqueo-btn-danger">Reset de Emergencia</button>
       </div>
     </div>
@@ -165,7 +165,7 @@
     <div class="menu-lateral" id="menuLateral">
       <div class="menu-header">
         <div class="menu-header-pin" id="menuMiPin">00000000</div>
-        <div class="menu-header-label">TU PIN ANÓNIMO DE ACCESO</div>
+        <div class="menu-header-label">TU PIN DE CHAT (compártelo con tus contactos)</div>
         <div id="estadoSeguridadPanel" style="margin-top:8px; font-size:12px; color:#8696a0;"></div>
         <button style="margin-top:10px;" id="btnCopiarPIN">Copiar PIN</button>
       </div>

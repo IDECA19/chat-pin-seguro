@@ -2,7 +2,7 @@
  * sw.js - Service Worker robusto para KERIX_SECURE
  */
 
-var CACHE_NAME = 'kerix-secure-v4';
+var CACHE_NAME = 'kerix-secure-v8';
 var ASSETS = [
   './',
   './index.html',

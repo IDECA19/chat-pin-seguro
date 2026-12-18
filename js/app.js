@@ -401,15 +401,22 @@ document.addEventListener('visibilitychange', function() {
 window.addEventListener('DOMContentLoaded', async function() {
   var pinGuardado = localStorage.getItem('kerix_mi_pin');
   if (pinGuardado) {
-    // Cargar identidad pero mantener la pantalla de bloqueo activa.
     miPIN = pinGuardado;
     var elPin = document.getElementById('menuMiPin');
     if (elPin) elPin.innerText = miPIN;
+  } else {
+    // Identidad del chat: se genera automáticamente y solo se muestra dentro de la app.
+    generarPIN();
+  }
+
+  // El PIN de acceso (seguridad del dispositivo) es independiente del PIN de chat.
+  if (hayAccessPIN()) {
     mostrarPantallaBloqueo(false);
   } else {
-    // Primera vez / después de reset: obligar a crear PIN (no generar uno oculto).
+    // Primera vez o migración: pedir crear PIN de acceso.
     mostrarPantallaBloqueo(true);
   }
+
   cambiarTab('chats');
   inicializarPreferencias();
   if (typeof window.inicializarSupabase === 'function') window.inicializarSupabase();
@@ -423,10 +430,38 @@ window.addEventListener('DOMContentLoaded', async function() {
 // ============================================
 // UTILIDADES DE SEGURIDAD / PIN DE ACCESO
 // ============================================
+var ACCESS_PIN_KEY = 'kerix_access_pin_hash';
+
 function esPINValidoFormato(pin) {
   return typeof pin === 'string' && /^[0-9A-F]{8}$/.test(pin.trim().toUpperCase());
 }
 function validarPIN(pin) { return esPINValidoFormato(pin); }
+
+function esAccessPINValido(pin) {
+  // PIN de acceso: 4-8 dígitos (fácil de recordar, separado de la identidad del chat).
+  return typeof pin === 'string' && /^[0-9]{4,8}$/.test(pin.trim());
+}
+
+async function hashTexto(texto) {
+  var data = new TextEncoder().encode(String(texto));
+  var hash = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(hash)).map(function(b){ return b.toString(16).padStart(2,'0'); }).join('');
+}
+
+async function guardarAccessPIN(pin) {
+  localStorage.setItem(ACCESS_PIN_KEY, await hashTexto('kerix-access:' + pin));
+}
+
+async function verificarAccessPIN(pin) {
+  var guardado = localStorage.getItem(ACCESS_PIN_KEY);
+  if (!guardado) return false;
+  var h = await hashTexto('kerix-access:' + pin);
+  return h === guardado;
+}
+
+function hayAccessPIN() {
+  return !!localStorage.getItem(ACCESS_PIN_KEY);
+}
 function esPINBloqueado(pin) { return localStorage.getItem('pin_bloqueado_' + pin) === '1'; }
 function bloquearPIN(pin) { localStorage.setItem('pin_bloqueado_' + pin, '1'); }
 function desbloquearPIN(pin) { localStorage.removeItem('pin_bloqueado_' + pin); }
@@ -439,18 +474,26 @@ function mostrarPantallaBloqueo(modoSetup) {
   var btnRec = document.getElementById('btnRecuperar');
   var input = document.getElementById('pinAccesoInput');
   var subt = document.querySelector('.bloqueo-subtitulo');
+  var titulo = document.querySelector('.bloqueo-titulo');
+  if (input) {
+    input.maxLength = 8;
+    input.placeholder = '••••';
+    input.inputMode = 'numeric';
+  }
   if (modoSetup) {
     if (btnDesbloquear) btnDesbloquear.style.display = 'none';
-    if (btnConfig) btnConfig.style.display = 'block';
+    if (btnConfig) { btnConfig.style.display = 'block'; btnConfig.innerText = 'Crear PIN de acceso'; }
     if (btnRec) btnRec.style.display = 'none';
     if (input) { input.style.display = 'none'; input.value = ''; }
-    if (subt) subt.innerText = 'Crea tu PIN de seguridad (8 caracteres hexadecimales) para proteger este dispositivo.';
+    if (subt) subt.innerText = 'Crea un PIN de acceso (4-8 dígitos) para proteger la app en este dispositivo. Tu PIN de chat se genera aparte y se verá dentro de la app.';
+    if (titulo) titulo.innerText = 'Protege tu acceso';
   } else {
     if (btnDesbloquear) btnDesbloquear.style.display = '';
-    if (btnConfig) btnConfig.style.display = 'none';
+    if (btnConfig) { btnConfig.style.display = 'none'; btnConfig.innerText = 'Configurar PIN nuevo'; }
     if (btnRec) btnRec.style.display = '';
     if (input) { input.style.display = ''; }
-    if (subt) subt.innerText = 'Introduce tu PIN de seguridad para acceder al entorno seguro';
+    if (subt) subt.innerText = 'Introduce tu PIN de acceso para entrar. (El PIN de chat es distinto y se ve dentro de la app).';
+    if (titulo) titulo.innerText = 'Kerix Chat';
   }
 }
 function ocultarPantallaBloqueo() {
@@ -458,12 +501,11 @@ function ocultarPantallaBloqueo() {
   if (lock) lock.style.display = 'none';
 }
 
-function desbloquearApp() {
+async function desbloquearApp() {
   var input = document.getElementById('pinAccesoInput');
-  var pin = input ? input.value.trim().toUpperCase() : '';
-  var almacenado = localStorage.getItem('kerix_mi_pin');
+  var pin = input ? input.value.trim() : '';
   var err = document.getElementById('errorPIN');
-  if (!validarPIN(pin) || pin !== (almacenado || '')) {
+  if (!esAccessPINValido(pin) || !(await verificarAccessPIN(pin))) {
     if (err) { err.style.display = 'block'; err.innerText = '❌ PIN de acceso incorrecto'; }
     return false;
   }
@@ -478,30 +520,40 @@ function desbloquearApp() {
 }
 
 async function recuperarPIN() {
-  var esNuevo = !localStorage.getItem('kerix_mi_pin');
-  var titulo = esNuevo ? '🔑 Crear PIN' : '🔑 Nuevo PIN';
-  var nuevo = await customPrompt(titulo, 'Ingresa tu PIN de acceso (8 caracteres hexadecimales, 0-9 y A-F):', '', 'text');
+  // Restablece/crea el PIN DE ACCESO (no el PIN de identidad del chat).
+  var esNuevo = !hayAccessPIN();
+  var titulo = esNuevo ? '🔑 Crear PIN de acceso' : '🔑 Nuevo PIN de acceso';
+  var nuevo = await customPrompt(titulo, 'Ingresa un PIN de acceso de 4 a 8 dígitos (solo números):', '', 'password');
   if (nuevo === null) return;
-  if (!validarPIN(nuevo)) { await customAlert('❌ El PIN debe tener 8 caracteres hexadecimales (0-9 y A-F).'); return; }
-  var pin = nuevo.trim().toUpperCase();
+  var pin = String(nuevo).trim();
+  if (!esAccessPINValido(pin)) { await customAlert('❌ El PIN de acceso debe tener entre 4 y 8 dígitos numéricos.'); return; }
+  var confirmar = await customPrompt('🔑 Confirmar PIN', 'Confirma tu PIN de acceso:', '', 'password');
+  if (confirmar === null) return;
+  if (String(confirmar).trim() !== pin) { await customAlert('❌ Los PINs no coinciden.'); return; }
+
   if (!esNuevo) {
-    var conf = await customConfirm('⚠️ Restablecer el PIN crea una nueva identidad local. Los mensajes antiguos no podrán descifrarse. ¿Continuar?');
+    var conf = await customConfirm('Se cambiará solo el PIN de acceso a la app. Tu identidad de chat NO se borrará. ¿Continuar?');
     if (!conf) return;
   }
-  localStorage.setItem('kerix_mi_pin', pin);
-  miPIN = pin;
+
+  await guardarAccessPIN(pin);
+
+  // Asegurar que exista identidad de chat (se muestra solo dentro de la app).
+  if (!miPIN) generarPIN();
   var el = document.getElementById('menuMiPin'); if (el) el.innerText = miPIN;
-  // Generar/registrar llaves para la nueva identidad.
-  await asegurarLlavesYRegistro();
-  if (typeof window.conectarCanalRealtime === 'function') window.conectarCanalRealtime();
+  if (miPIN) {
+    await asegurarLlavesYRegistro();
+    if (typeof window.conectarCanalRealtime === 'function') window.conectarCanalRealtime();
+  }
   if (typeof window.verificarSeguridadEntorno === 'function') window.verificarSeguridadEntorno();
+
   var err = document.getElementById('errorPIN');
   if (err) err.style.display = 'none';
   var input = document.getElementById('pinAccesoInput');
   if (input) input.value = '';
   ocultarPantallaBloqueo();
   cambiarTab('chats');
-  await customAlert('✅ PIN restablecido. Tu nuevo PIN es: ' + pin, '🔑');
+  await customAlert(esNuevo ? '✅ PIN de acceso creado. Ya puedes entrar.' : '✅ PIN de acceso actualizado. Tu identidad de chat se mantiene.', '🔑');
 }
 
 function configurarNuevoPIN() {
@@ -509,38 +561,23 @@ function configurarNuevoPIN() {
 }
 
 async function cambiarPIN() {
-  if (!miPIN) { await customAlert('❌ No hay PIN de acceso configurado.'); return; }
-  var actual = await customPrompt('🔐 Cambiar PIN', 'Ingresa tu PIN actual:', '', 'password');
+  // Cambia el PIN DE ACCESO (no la identidad de chat).
+  if (!hayAccessPIN()) { await customAlert('❌ No hay PIN de acceso configurado.'); return; }
+  var actual = await customPrompt('🔐 Cambiar PIN de acceso', 'Ingresa tu PIN de acceso actual:', '', 'password');
   if (actual === null) return;
-  if (!validarPIN(actual) || actual.trim().toUpperCase() !== miPIN) { await customAlert('❌ PIN actual incorrecto.'); return; }
-  var nuevo = await customPrompt('🔐 Nuevo PIN', 'Ingresa tu nuevo PIN (8 caracteres hexadecimales):', '', 'text');
+  if (!esAccessPINValido(actual) || !(await verificarAccessPIN(String(actual).trim()))) { await customAlert('❌ PIN de acceso actual incorrecto.'); return; }
+
+  var nuevo = await customPrompt('🔐 Nuevo PIN de acceso', 'Ingresa el nuevo PIN (4-8 dígitos numéricos):', '', 'password');
   if (nuevo === null) return;
-  if (!validarPIN(nuevo)) { await customAlert('❌ El PIN debe tener 8 caracteres hexadecimales.'); return; }
-  var confirmar = await customPrompt('🔐 Confirmar PIN', 'Confirma tu nuevo PIN:', '', 'password');
-  if (confirmar === null || !validarPIN(confirmar) || confirmar !== nuevo) { await customAlert('❌ Los PINs no coinciden.'); return; }
+  var pinNuevo = String(nuevo).trim();
+  if (!esAccessPINValido(pinNuevo)) { await customAlert('❌ El PIN de acceso debe tener entre 4 y 8 dígitos numéricos.'); return; }
 
-  var pinNuevo = nuevo.trim().toUpperCase();
-  if (pinNuevo === miPIN) { await customAlert('El nuevo PIN es igual al actual.'); return; }
+  var confirmar = await customPrompt('🔐 Confirmar PIN', 'Confirma tu nuevo PIN de acceso:', '', 'password');
+  if (confirmar === null) return;
+  if (String(confirmar).trim() !== pinNuevo) { await customAlert('❌ Los PINs no coinciden.'); return; }
 
-  var conf = await customConfirm('⚠️ Cambiar el PIN cambia tu identidad. Los mensajes anteriores quedarán asociados al PIN anterior. ¿Continuar?');
-  if (!conf) return;
-
-  // Migrar llaves locales al nuevo PIN para conservar la capacidad de descifrado local.
-  var priv = localStorage.getItem('clave_privada_' + miPIN);
-  var pub = localStorage.getItem('clave_pub_propia_' + miPIN);
-  if (priv) localStorage.setItem('clave_privada_' + pinNuevo, priv);
-  if (pub) localStorage.setItem('clave_pub_propia_' + pinNuevo, pub);
-
-  miPIN = pinNuevo;
-  localStorage.setItem('kerix_mi_pin', miPIN);
-  var el = document.getElementById('menuMiPin'); if (el) el.innerText = miPIN;
-
-  // Re-registrar clave pública bajo el nuevo PIN.
-  if (typeof clienteSupabase !== 'undefined' && clienteSupabase && pub) {
-    try { await clienteSupabase.from('usuarios').upsert([{ pin: miPIN, clave_publica: pub }]); } catch (err) { console.error(err); }
-  }
-  if (typeof window.conectarCanalRealtime === 'function') window.conectarCanalRealtime();
-  await customAlert('✅ Tu PIN ha sido modificado correctamente.');
+  await guardarAccessPIN(pinNuevo);
+  await customAlert('✅ PIN de acceso actualizado.');
 }
 
 async function resetEmergenciaCompleto() { await ejecutarResetEmergencia(); }
