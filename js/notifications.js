@@ -5,7 +5,7 @@
 
 // IMPORTANTE: reemplaza con tu VAPID PUBLIC KEY real (base64url).
 // Genera el par con: npx web-push generate-vapid-keys
-var VAPID_PUBLIC_KEY = 'sb_publishable_HuXshjcD1Je934lVgBcJtw_5kFSuGzE';
+var VAPID_PUBLIC_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRrc21vdGVpaWRqcHltZXh0cmdqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODExMTE5NDksImV4cCI6MjA5NjY4Nzk0OX0.V3j0zJpRAMxkxNpwIzLhWQozU2SncO5EDcDMQ7VoxmA';
 
 async function solicitarPermisoNotificaciones() {
   if (!('Notification' in window)) {
