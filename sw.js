@@ -2,7 +2,7 @@
  * sw.js - Service Worker robusto para KERIX_SECURE
  */
 
-var CACHE_NAME = 'kerix-secure-v8';
+var CACHE_NAME = 'kerix-secure-v10';
 var ASSETS = [
   './',
   './index.html',
@@ -55,6 +55,31 @@ self.addEventListener('activate', function(e) {
       return self.clients.claim();
     })
   );
+});
+
+// Notificaciones push (requiere servidor push/VAPID para llegar con app cerrada)
+self.addEventListener('push', function(event) {
+  var data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (e) { data = { body: event.data ? event.data.text() : '' }; }
+  var title = data.title || 'Kerix Secure';
+  var options = {
+    body: data.body || 'Nuevo mensaje',
+    icon: './icon.png',
+    badge: './badge.png',
+    tag: data.tag || 'kerix-msg',
+    data: data.url || './'
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', function(event) {
+  event.notification.close();
+  event.waitUntil(clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function(list) {
+    for (var i = 0; i < list.length; i++) {
+      if ('focus' in list[i]) return list[i].focus();
+    }
+    if (clients.openWindow) return clients.openWindow('./');
+  }));
 });
 
 // Estrategia: Network First, Fallback to Cache
