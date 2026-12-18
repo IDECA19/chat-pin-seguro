@@ -111,23 +111,85 @@
 
       <div id="vistaAjustes" class="tab-content hidden">
         <div class="config-seccion">
-          <div class="config-titulo">Seguridad Avanzada</div>
+          <div class="config-titulo">Privacidad y retención</div>
           <div class="form-group">
-            <div class="config-label">Auto-destrucción de mensajes</div>
+            <div class="config-label">Auto-destrucción en servidor (mensajes antiguos)</div>
             <select class="config-select" id="prefAutoDestruccion">
               <option value="0">Desactivado</option>
-              <option value="1">1 Día</option>
-              <option value="7">7 Días</option>
-              <option value="30">30 Días</option>
+              <option value="1">1 día</option>
+              <option value="7">7 días</option>
+              <option value="30">30 días</option>
             </select>
+            <div style="font-size:12px;color:#8696a0;margin-top:6px;">Borra del servidor los mensajes más antiguos que el plazo seleccionado (al abrir el chat / limpieza).</div>
           </div>
           <div class="form-group">
-            <div class="config-label">Rotación periódica de llaves</div>
+            <div class="config-label">Modo efímero (borrar del servidor tras recibir)</div>
+            <select class="config-select" id="prefEfimero">
+              <option value="off">Desactivado</option>
+              <option value="on_receive">Activado: borrar al descifrar</option>
+            </select>
+            <div style="font-size:12px;color:#8696a0;margin-top:6px;">Reduce datos en Supabase. Tradeoff: no queda historial en la nube para otros dispositivos.</div>
+          </div>
+          <div class="form-group" style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+            <div>
+              <div class="config-label">Solo recibir de contactos guardados</div>
+              <div style="font-size:12px;color:#8696a0;margin-top:4px;">Ignora mensajes de PINs no guardados.</div>
+            </div>
+            <input type="checkbox" id="prefSoloContactos" style="width:20px;height:20px;">
+          </div>
+        </div>
+
+        <div class="config-seccion">
+          <div class="config-titulo">Datos y rendimiento</div>
+          <div class="form-group">
+            <div class="config-label">Mensajes a cargar por chat (paginación)</div>
+            <select class="config-select" id="prefPageSize">
+              <option value="20">20 (mínimo tráfico)</option>
+              <option value="30" selected>30 (recomendado)</option>
+              <option value="50">50</option>
+              <option value="100">100</option>
+            </select>
+          </div>
+          <div class="form-group" style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+            <div>
+              <div class="config-label">Sincronización incremental</div>
+              <div style="font-size:12px;color:#8696a0;margin-top:4px;">Descarga solo mensajes nuevos desde la última sincronización.</div>
+            </div>
+            <input type="checkbox" id="prefSyncIncremental" style="width:20px;height:20px;" checked>
+          </div>
+          <div class="form-group">
+            <button class="modal-btn modal-btn-secondary" id="btnBorrarCacheLocal" style="width:100%;">Borrar caché local de sincronización</button>
+          </div>
+        </div>
+
+        <div class="config-seccion">
+          <div class="config-titulo">Seguridad de llaves</div>
+          <div class="form-group">
+            <div class="config-label">Rotación periódica de llaves (recordatorio)</div>
             <select class="config-select" id="prefRotacionClaves">
               <option value="0">Desactivado</option>
-              <option value="7">Cada 7 Días</option>
-              <option value="30">Cada 30 Días</option>
+              <option value="30">Cada 30 días</option>
+              <option value="90">Cada 90 días</option>
             </select>
+            <div style="font-size:12px;color:#8696a0;margin-top:6px;">La rotación completa requiere volver a compartir clave pública; aquí se guarda la política y se recuerda.</div>
+          </div>
+        </div>
+
+        <div class="config-seccion">
+          <div class="config-titulo">Notificaciones</div>
+          <div class="form-group" style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+            <div>
+              <div class="config-label">Notificaciones nativas</div>
+              <div style="font-size:12px;color:#8696a0;margin-top:4px;">Mostrar notificación del sistema cuando llegue un mensaje.</div>
+            </div>
+            <input type="checkbox" id="prefNotifNativas" style="width:20px;height:20px;" checked>
+          </div>
+          <div class="form-group" style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+            <div>
+              <div class="config-label">Mostrar contenido en notificación</div>
+              <div style="font-size:12px;color:#8696a0;margin-top:4px;">Desactívalo para mayor privacidad en pantalla bloqueada.</div>
+            </div>
+            <input type="checkbox" id="prefNotifContenido" style="width:20px;height:20px;">
           </div>
         </div>
       </div>
@@ -150,6 +212,9 @@
           </div>
         </div>
         
+        <div id="chatCargarMasWrap" style="display:none; padding:8px; text-align:center; background:#111b21;">
+          <button id="btnCargarMas" class="modal-btn modal-btn-secondary" style="width:auto; padding:8px 14px;">Cargar mensajes anteriores</button>
+        </div>
         <div class="chat-mensajes" id="zonaMensajes"></div>
         
         <div class="chat-input-container">

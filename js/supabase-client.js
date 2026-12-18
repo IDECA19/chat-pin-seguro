@@ -99,14 +99,18 @@ var SupabaseMensajes = {
   enviarMensajePayload: async function(mensajeObj) {
     if (!clienteSupabase) inicializarSupabase();
     if (!clienteSupabase) throw new Error('Cliente Supabase no inicializado');
-    var { data, error } = await clienteSupabase.from('mensajes').insert([mensajeObj]).select();
+    // Solo pedimos el id (menos tráfico que devolver la fila completa)
+    var { data, error } = await clienteSupabase.from('mensajes').insert([mensajeObj]).select('id');
     if (error) throw error;
 
     if (clienteSupabase && mensajeObj.pin_destinatario) {
       var destino = mensajeObj.pin_destinatario;
       var canalDestino = obtenerCanalRealtime(destino);
       if (canalDestino) {
-        var enviar = function() { canalDestino.send({ type: 'broadcast', event: 'nuevo-mensaje', payload: mensajeObj }); };
+        // Para realtime enviamos el payload mínimo necesario (sin duplicados)
+        var payloadRealtime = Object.assign({}, mensajeObj);
+        if (data && data[0] && data[0].id) payloadRealtime.id = data[0].id;
+        var enviar = function() { canalDestino.send({ type: 'broadcast', event: 'nuevo-mensaje', payload: payloadRealtime }); };
         if (canalesSuscritos[destino]) {
           enviar();
         } else {
@@ -117,17 +121,36 @@ var SupabaseMensajes = {
     return data;
   },
 
-  descargarHistorial: async function(miPin, contactoPin) {
+  descargarHistorial: async function(miPin, contactoPin, opciones) {
     if (!clienteSupabase) inicializarSupabase();
     if (!miPin || !contactoPin) return [];
-    var { data, error } = await clienteSupabase
-      .from('mensajes')
-      .select('*')
-      .or('and(pin_remitente.eq.' + miPin + ',pin_destinatario.eq.' + contactoPin + '),and(pin_remitente.eq.' + contactoPin + ',pin_destinatario.eq.' + miPin + ')')
-      .order('enviado_en', { ascending: true });
+    opciones = opciones || {};
+    var limite = parseInt(opciones.limite, 10) || 30;
+    var antesDe = opciones.antesDe || null;   // cursor para paginar hacia atrás
+    var despuesDe = opciones.despuesDe || null; // cursor para sync incremental
 
+    var q = clienteSupabase
+      .from('mensajes')
+      .select('id,pin_remitente,pin_destinatario,mensaje_cifrado,tipo_mensaje,enviado_en')
+      .or('and(pin_remitente.eq.' + miPin + ',pin_destinatario.eq.' + contactoPin + '),and(pin_remitente.eq.' + contactoPin + ',pin_destinatario.eq.' + miPin + ')');
+
+    if (despuesDe) {
+      // incremental: solo mensajes nuevos
+      q = q.gt('enviado_en', despuesDe).order('enviado_en', { ascending: true }).limit(limite);
+    } else if (antesDe) {
+      // paginación hacia atrás: mensajes anteriores al cursor
+      q = q.lt('enviado_en', antesDe).order('enviado_en', { ascending: false }).limit(limite);
+    } else {
+      // carga inicial: últimos N
+      q = q.order('enviado_en', { ascending: false }).limit(limite);
+    }
+
+    var { data, error } = await q;
     if (error) throw error;
-    return data || [];
+    data = data || [];
+    // Normalizar a orden ascendente para render
+    data.sort(function(a,b){ return String(a.enviado_en||'').localeCompare(String(b.enviado_en||'')); });
+    return data;
   }
 };
 

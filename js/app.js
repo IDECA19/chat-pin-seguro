@@ -13,8 +13,16 @@ var contactoActual = '';
 var mensajesNoLeidos = {};
 var tabActual = 'chats';
 
-var prefs = { autoEliminarDias: 0, rotacionClavesDias: 0, forwardSecrecy: false, soloContactos: false };
-var prefsNotificaciones = { nativas: true, visuales: true, sonido: true, vibracion: true, mostrarContenido: true };
+var prefs = {
+  autoEliminarDias: 0,
+  rotacionClavesDias: 0,
+  forwardSecrecy: false,
+  soloContactos: false,
+  ephemeralDelete: 'off', // 'off' | 'on_receive'
+  pageSize: 30,
+  syncIncremental: true
+};
+var prefsNotificaciones = { nativas: true, visuales: true, sonido: true, vibracion: true, mostrarContenido: false };
 
 // ============================================
 // COMPONENTES DE INTERFAZ GRÁFICA (UI MODAL)
@@ -76,10 +84,12 @@ function abrirChat(pin) {
   var panel = document.getElementById('panelDerechoPrincipal'); if (panel) panel.classList.add('active');
   var nombre = document.getElementById('chatHeaderNombre'); if (nombre) nombre.innerText = obtenerNombreContacto(pin);
   var avatar = document.getElementById('chatHeaderAvatar'); if (avatar) avatar.innerText = (obtenerNombreContacto(pin) || pin).charAt(0).toUpperCase();
-  var estado = document.getElementById('chatHeaderEstado'); if (estado) estado.innerText = 'conectado';
+  var estado = document.getElementById('chatHeaderEstado'); if (estado) estado.innerText = 'cifrado de extremo a extremo';
+  var zona = document.getElementById('zonaMensajes'); if (zona) { zona.innerHTML = ''; zona.dataset.oldest = ''; zona.dataset.newest = ''; }
+  _setCargarMasVisible(false);
   cargarHistorial(pin);
 }
-function cerrarChat() { contactoActual = ''; var panel = document.getElementById('panelDerechoPrincipal'); if (panel) panel.classList.remove('active'); }
+function cerrarChat() { contactoActual = ''; _setCargarMasVisible(false); var panel = document.getElementById('panelDerechoPrincipal'); if (panel) panel.classList.remove('active'); }
 
 function cambiarTab(tab) {
   tabActual = tab;
@@ -168,16 +178,25 @@ async function agregarContacto() {
 async function asegurarLlavesYRegistro() {
   if (!miPIN) return;
   var priv = localStorage.getItem("clave_privada_" + miPIN); var pub = localStorage.getItem("clave_pub_propia_" + miPIN);
+  var keyChanged = false;
   if (!priv || !pub) {
     try {
       var kp = await window.crypto.subtle.generateKey({ name: "RSA-OAEP", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["encrypt", "decrypt"]);
       var exportedPub = await window.crypto.subtle.exportKey("spki", kp.publicKey), exportedPriv = await window.crypto.subtle.exportKey("pkcs8", kp.privateKey);
       function bufToPem(buf, isPriv) { var b64 = btoa(String.fromCharCode.apply(null, new Uint8Array(buf))); return (isPriv ? "-----BEGIN PRIVATE KEY-----\n" : "-----BEGIN PUBLIC KEY-----\n") + b64 + (isPriv ? "\n-----END PRIVATE KEY-----" : "\n-----END PUBLIC KEY-----"); }
       pub = bufToPem(exportedPub, false); localStorage.setItem("clave_privada_" + miPIN, bufToPem(exportedPriv, true)); localStorage.setItem("clave_pub_propia_" + miPIN, pub);
+      keyChanged = true;
     } catch(err) { console.error(err); return; }
   }
   if (typeof clienteSupabase !== 'undefined' && clienteSupabase) {
-    try { await clienteSupabase.from('usuarios').upsert([{ pin: miPIN, clave_publica: pub }]); } catch(err) { console.error(err); }
+    var pubFlag = 'pubkey_published_' + miPIN;
+    var lastPub = localStorage.getItem(pubFlag);
+    if (keyChanged || lastPub !== pub) {
+      try {
+        await clienteSupabase.from('usuarios').upsert([{ pin: miPIN, clave_publica: pub }]);
+        localStorage.setItem(pubFlag, pub);
+      } catch(err) { console.error(err); }
+    }
   }
 }
 
@@ -267,8 +286,10 @@ async function limpiarChatActual() {
   }
 
   localStorage.removeItem('last_msg_' + contactoActual);
+  localStorage.removeItem(claveSyncCursor(contactoActual));
   var zona = document.getElementById('zonaMensajes');
-  if (zona) zona.innerHTML = '';
+  if (zona) { zona.innerHTML = ''; zona.dataset.oldest = ''; zona.dataset.newest = ''; }
+  _setCargarMasVisible(false);
   renderizarListaChats();
   if (borradoRemoto) {
     await customAlert('🧹 Conversación vaciada.');
@@ -378,7 +399,7 @@ async function enviarMensaje() {
     var cif = await window.cifrarMensajeE2EE(texto, clavePubContacto, clavePubPropia);
     var stringTuberiaClasico = cif.ciphertext + "|" + cif.iv + "|" + cif.wrappedKeyReceptor + "|" + cif.wrappedKeyEmisor;
 
-    var mensajeDB = { pin_remitente: miPIN, pin_destinatario: contactoActual, mensaje_cifrado: stringTuberiaClasico, nonce: cif.iv, enviado_en: new Date().toISOString(), leido: false, tipo_mensaje: 'e2ee' };
+    var mensajeDB = { pin_remitente: miPIN, pin_destinatario: contactoActual, mensaje_cifrado: stringTuberiaClasico, nonce: null, enviado_en: new Date().toISOString(), leido: false, tipo_mensaje: 'e2ee' };
     var data = null; if (typeof SupabaseMensajes !== 'undefined') data = await SupabaseMensajes.enviarMensajePayload(mensajeDB);
     var idCreado = (data && data[0]) ? data[0].id : "temp_" + Date.now();
 
@@ -400,6 +421,8 @@ async function procesarMensajeEntrante(payload) {
     if (typeof window.dispararNotificacionVisual === 'function') {
       window.dispararNotificacionVisual(de, '📎 Archivo recibido');
     }
+    if (payload.enviado_en) guardarSyncCursor(de, payload.enviado_en);
+    if (prefs.ephemeralDelete === 'on_receive' && payload.id) _borrarMensajesServidor([payload.id]);
     renderizarListaChats();
     return;
   }
@@ -407,7 +430,7 @@ async function procesarMensajeEntrante(payload) {
   var textoClaro = '[Cifrado E2EE]';
   if (payload.tipo_mensaje === 'e2ee' && typeof window.descifrarMensajeE2EE === 'function') {
     try {
-      var partes = payload.mensaje_cifrado.split('|');
+      var partes = (payload.mensaje_cifrado || '').split('|');
       if (partes.length === 4) {
         textoClaro = await window.descifrarMensajeE2EE({ ciphertext: partes[0], iv: partes[1] }, partes[2]); // Usa wrappedKeyReceptor
       }
@@ -419,6 +442,10 @@ async function procesarMensajeEntrante(payload) {
   if (typeof window.dispararNotificacionVisual === 'function') {
     var textoNotif = (prefsNotificaciones && prefsNotificaciones.mostrarContenido === false) ? 'Nuevo mensaje' : textoClaro;
     window.dispararNotificacionVisual(de, textoNotif);
+  }
+  if (payload.enviado_en) guardarSyncCursor(de, payload.enviado_en);
+  if (prefs.ephemeralDelete === 'on_receive' && payload.id && textoClaro.indexOf('🔒') !== 0 && textoClaro.indexOf('❌') !== 0) {
+    _borrarMensajesServidor([payload.id]);
   }
   renderizarListaChats();
 }
@@ -438,32 +465,193 @@ async function purgarMensajesExpirados(contactoPin) {
   }
 }
 
-async function cargarHistorial(contactoPin) {
+var _historialCargando = false;
+
+function _setCargarMasVisible(visible) {
+  var wrap = document.getElementById('chatCargarMasWrap');
+  if (wrap) wrap.style.display = visible ? 'block' : 'none';
+}
+
+async function _descifrarMensajeParaUI(m) {
+  var soyRemitente = (m.pin_remitente === miPIN);
+  if (m.tipo_mensaje === 'file-e2ee') {
+    return { tipo: 'file', soyRemitente: soyRemitente };
+  }
+  var textoFinal = '[Cifrado]';
+  if (m.tipo_mensaje === 'e2ee' && typeof window.descifrarMensajeE2EE === 'function') {
+    try {
+      var partes = (m.mensaje_cifrado || '').split('|');
+      if (partes.length === 4) {
+        var llaveAAsignar = soyRemitente ? partes[3] : partes[2];
+        textoFinal = await window.descifrarMensajeE2EE({ ciphertext: partes[0], iv: partes[1] }, llaveAAsignar);
+      } else { textoFinal = '🔒 [Formato legacy incompatible]'; }
+    } catch (e) { textoFinal = '🔒 [Mensaje cifrado con llaves anteriores]'; }
+  }
+  return { tipo: 'texto', soyRemitente: soyRemitente, texto: textoFinal };
+}
+
+async function _borrarMensajesServidor(ids) {
+  if (!ids || !ids.length) return;
+  if (typeof clienteSupabase === 'undefined' || !clienteSupabase) return;
+  try {
+    await clienteSupabase.from('mensajes').delete().in('id', ids);
+  } catch (e) { console.warn('No se pudo borrar mensajes efímeros:', e); }
+}
+
+async function _renderMensajes(mensajes, opciones) {
+  opciones = opciones || {};
+  var zona = document.getElementById('zonaMensajes'); if (!zona) return;
+  var prepend = !!opciones.prepend;
+  var frag = document.createDocumentFragment();
+  var idsEfimerosRecibidos = [];
+
+  // Si prepend, debemos mantener orden ascendente dentro del bloque
+  for (var i = 0; i < mensajes.length; i++) {
+    var m = mensajes[i];
+    var r = await _descifrarMensajeParaUI(m);
+    if (r.tipo === 'file') {
+      // render file into fragment via temp container
+      var tmp = document.createElement('div');
+      // appendFileMessageToUI appends directly; for prepend we handle below
+      // so we render directly when not prepending; for prepend collect nodes
+      if (!prepend) {
+        appendFileMessageToUI(m, r.soyRemitente);
+      } else {
+        // create node manually
+        var node = _crearNodoArchivo(m, r.soyRemitente);
+        frag.appendChild(node);
+      }
+    } else {
+      if (!prepend) {
+        appendMessageToUI(m.pin_remitente, r.texto, r.soyRemitente, m.id);
+      } else {
+        frag.appendChild(_crearNodoMensaje(m.pin_remitente, r.texto, r.soyRemitente, m.id));
+      }
+    }
+
+    // Modo efímero: si lo recibí yo y se pudo descifrar, programar borrado del servidor
+    if (prefs.ephemeralDelete === 'on_receive' && !r.soyRemitente && m.id && r.texto && r.texto.indexOf('🔒') !== 0) {
+      idsEfimerosRecibidos.push(m.id);
+    }
+    // Para archivos recibidos en modo efímero también borrar el registro (el blob cifrado queda huérfano; se puede limpiar por cron)
+    if (prefs.ephemeralDelete === 'on_receive' && !r.soyRemitente && m.id && r.tipo === 'file') {
+      idsEfimerosRecibidos.push(m.id);
+    }
+  }
+
+  if (prepend) {
+    var oldScrollHeight = zona.scrollHeight;
+    zona.insertBefore(frag, zona.firstChild);
+    // preservar posición de lectura
+    zona.scrollTop = zona.scrollHeight - oldScrollHeight;
+  } else {
+    zona.scrollTop = zona.scrollHeight;
+  }
+
+  if (idsEfimerosRecibidos.length) {
+    // borrar en segundo plano (no bloquea UI)
+    _borrarMensajesServidor(idsEfimerosRecibidos);
+  }
+}
+
+function _crearNodoMensaje(pinRemitente, texto, enviado, idMensaje) {
+  var m = document.createElement('div'); m.className = 'mensaje ' + (enviado ? 'mensaje-enviado' : 'mensaje-recibido');
+  var contenidoSeguro = document.createElement('div'); contenidoSeguro.className = 'mensaje-texto'; contenidoSeguro.innerText = texto;
+  var meta = document.createElement('div'); meta.className = 'mensaje-meta'; meta.innerText = (new Date()).toLocaleTimeString();
+  if (enviado) {
+    var del = document.createElement('span'); del.innerText = ' 🗑️'; del.style.cursor = 'pointer'; del.style.marginLeft = '8px'; del.style.opacity = '0.6';
+    del.onclick = function() { if (typeof window.eliminarMensajeIndividual === 'function') window.eliminarMensajeIndividual(idMensaje, m); };
+    meta.appendChild(del);
+  }
+  m.appendChild(contenidoSeguro); m.appendChild(meta);
+  return m;
+}
+
+function _crearNodoArchivo(payload, enviado) {
+  var m = document.createElement('div'); m.className = 'mensaje ' + (enviado ? 'mensaje-enviado' : 'mensaje-recibido');
+  var metaObj = null;
+  try { metaObj = JSON.parse(payload.mensaje_cifrado); } catch (e) { metaObj = null; }
+  var nombre = (metaObj && metaObj.nombre) ? metaObj.nombre : 'archivo';
+  var tam = (metaObj && metaObj.tamano) ? (' (' + Math.ceil(metaObj.tamano / 1024) + ' KB)') : '';
+  var btn = document.createElement('button');
+  btn.className = 'modal-btn modal-btn-secondary';
+  btn.style.marginTop = '6px';
+  btn.textContent = '⬇️ Descargar y descifrar';
+  btn.addEventListener('click', async function() {
+    btn.disabled = true; btn.textContent = 'Descifrando...';
+    try { await descargarArchivoCifrado(payload); btn.textContent = '✅ Descargado'; }
+    catch (e) { console.error(e); btn.disabled = false; btn.textContent = '⬇️ Reintentar'; if (typeof customAlert === 'function') customAlert('❌ No se pudo descargar/descifrar el archivo.'); }
+  });
+  var texto = document.createElement('div');
+  texto.className = 'mensaje-texto';
+  texto.textContent = '📎 ' + nombre + tam;
+  var meta = document.createElement('div');
+  meta.className = 'mensaje-meta';
+  meta.textContent = (new Date()).toLocaleTimeString();
+  m.appendChild(texto); m.appendChild(btn); m.appendChild(meta);
+  return m;
+}
+
+async function cargarHistorial(contactoPin, opciones) {
   if (typeof SupabaseMensajes === 'undefined') return;
   if (!miPIN || !contactoPin) return;
+  opciones = opciones || {};
+  var cargarMas = !!opciones.cargarMas;
+  if (_historialCargando) return;
+  _historialCargando = true;
   try {
-    await purgarMensajesExpirados(contactoPin);
-    var mensajes = await SupabaseMensajes.descargarHistorial(miPIN, contactoPin);
-    var zona = document.getElementById('zonaMensajes'); if (zona) zona.innerHTML = '';
-    for (var i = 0; i < mensajes.length; i++) {
-      var m = mensajes[i], soyRemitente = (m.pin_remitente === miPIN), textoFinal = '[Cifrado]';
-      if (m.tipo_mensaje === 'file-e2ee') {
-        appendFileMessageToUI(m, soyRemitente);
-        continue;
-      }
-      if (m.tipo_mensaje === 'e2ee' && typeof window.descifrarMensajeE2EE === 'function') {
-        try {
-          var partes = m.mensaje_cifrado.split('|');
-          if (partes.length === 4) {
-            // SOLUCIÓN AL CANDADO TRAS RECARGAR: Si eres el remitente, abres con la envoltura 4, si eres receptor con la envoltura 3
-            var llaveAAsignar = soyRemitente ? partes[3] : partes[2];
-            textoFinal = await window.descifrarMensajeE2EE({ ciphertext: partes[0], iv: partes[1] }, llaveAAsignar);
-          } else { textoFinal = '🔒 [Formato legacy incompatible]'; }
-        } catch(e) { textoFinal = '🔒 [Mensaje cifrado con llaves anteriores]'; }
-      }
-      appendMessageToUI(m.pin_remitente, textoFinal, soyRemitente, m.id);
+    if (!cargarMas) {
+      await purgarMensajesExpirados(contactoPin);
     }
-  } catch(e) { console.error(e); }
+
+    var pageSize = parseInt(prefs.pageSize, 10) || 30;
+    var zona = document.getElementById('zonaMensajes');
+    if (!cargarMas && zona) zona.innerHTML = '';
+
+    var cursorAntes = cargarMas ? (zona && zona.dataset.oldest || null) : null;
+    var esCargaInicial = !cargarMas && (!zona || zona.children.length === 0);
+    var cursorDespues = (!cargarMas && !esCargaInicial && prefs.syncIncremental) ? obtenerSyncCursor(contactoPin) : null;
+
+    var mensajes;
+    if (cursorDespues) {
+      // Sync incremental: solo mensajes nuevos (la UI ya tiene contexto)
+      mensajes = await SupabaseMensajes.descargarHistorial(miPIN, contactoPin, { limite: pageSize, despuesDe: cursorDespues });
+    } else {
+      mensajes = await SupabaseMensajes.descargarHistorial(miPIN, contactoPin, { limite: pageSize, antesDe: cursorAntes });
+    }
+
+    if (cargarMas) {
+      // mensajes vienen asc; prepend en bloque
+      if (mensajes.length) {
+        await _renderMensajes(mensajes, { prepend: true });
+        if (zona) zona.dataset.oldest = mensajes[0].enviado_en || zona.dataset.oldest || '';
+      }
+      _setCargarMasVisible(mensajes.length >= pageSize);
+    } else if (cursorDespues) {
+      // incremental: anexar solo nuevos al final
+      if (mensajes.length) {
+        await _renderMensajes(mensajes, { prepend: false });
+        if (zona) zona.dataset.newest = mensajes[mensajes.length - 1].enviado_en || zona.dataset.newest || '';
+      }
+      // no tocar oldest ni el botón "cargar más"
+    } else {
+      await _renderMensajes(mensajes, { prepend: false });
+      if (zona) {
+        zona.dataset.oldest = mensajes.length ? mensajes[0].enviado_en : '';
+        zona.dataset.newest = mensajes.length ? mensajes[mensajes.length - 1].enviado_en : '';
+      }
+      _setCargarMasVisible(mensajes.length >= pageSize);
+    }
+
+    // actualizar cursor incremental (más reciente visto)
+    if (mensajes.length) {
+      var newest = mensajes[mensajes.length - 1].enviado_en;
+      var prev = obtenerSyncCursor(contactoPin);
+      if (!prev || String(newest) > String(prev)) guardarSyncCursor(contactoPin, newest);
+      if (zona) zona.dataset.newest = newest;
+    }
+  } catch (e) { console.error(e); }
+  finally { _historialCargando = false; }
 }
 
 function generarPIN() {
@@ -692,12 +880,34 @@ async function cambiarPIN() {
 
 async function resetEmergenciaCompleto() { await ejecutarResetEmergencia(); }
 
+function guardarPrefs() { localStorage.setItem('kerix_prefs', JSON.stringify(prefs)); }
+function guardarPrefsNotif() { localStorage.setItem('kerix_prefs_notif', JSON.stringify(prefsNotificaciones)); }
+
 function toggleModoPrivado() {
   var chk = document.getElementById('toggleModoPrivado');
-  if (!chk) return;
-  prefs.soloContactos = chk.checked;
-  localStorage.setItem('kerix_modo_privado', chk.checked ? '1' : '0');
+  if (!chk) {
+    // puede venir desde el checkbox de ajustes
+    prefs.soloContactos = !prefs.soloContactos;
+  } else {
+    prefs.soloContactos = !!chk.checked;
+  }
+  localStorage.setItem('kerix_modo_privado', prefs.soloContactos ? '1' : '0');
+  guardarPrefs();
+  var chkSolo = document.getElementById('prefSoloContactos');
+  if (chkSolo) chkSolo.checked = !!prefs.soloContactos;
+  var chkPriv = document.getElementById('toggleModoPrivado');
+  if (chkPriv) chkPriv.checked = !!prefs.soloContactos;
   renderizarListaChats(); renderizarContactos();
+}
+
+function claveSyncCursor(contactoPin) { return 'sync_last_' + (miPIN || 'anon') + '_' + contactoPin; }
+function obtenerSyncCursor(contactoPin) { return localStorage.getItem(claveSyncCursor(contactoPin)) || ''; }
+function guardarSyncCursor(contactoPin, iso) { if (contactoPin && iso) localStorage.setItem(claveSyncCursor(contactoPin), iso); }
+function limpiarCacheSincronizacionLocal() {
+  var keys = [];
+  for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf('sync_last_') === 0) keys.push(k); }
+  keys.forEach(function(k){ localStorage.removeItem(k); });
+  return keys.length;
 }
 
 function inicializarPreferencias() {
@@ -709,26 +919,79 @@ function inicializarPreferencias() {
       prefs.rotacionClavesDias = p.rotacionClavesDias || 0;
       prefs.forwardSecrecy = !!p.forwardSecrecy;
       prefs.soloContactos = !!p.soloContactos;
+      prefs.ephemeralDelete = p.ephemeralDelete || 'off';
+      prefs.pageSize = parseInt(p.pageSize, 10) || 30;
+      prefs.syncIncremental = (p.syncIncremental !== false);
     }
   } catch (e) { /* preferencias corruptas: se ignoran */ }
+  try {
+    var rn = localStorage.getItem('kerix_prefs_notif');
+    if (rn) {
+      var pn = JSON.parse(rn);
+      prefsNotificaciones.nativas = (pn.nativas !== false);
+      prefsNotificaciones.visuales = (pn.visuales !== false);
+      prefsNotificaciones.sonido = (pn.sonido !== false);
+      prefsNotificaciones.vibracion = (pn.vibracion !== false);
+      prefsNotificaciones.mostrarContenido = !!pn.mostrarContenido;
+    }
+  } catch (e) { /* ignorar */ }
+
   var selAuto = document.getElementById('prefAutoDestruccion');
   if (selAuto) {
     selAuto.value = String(prefs.autoEliminarDias || 0);
     selAuto.addEventListener('change', function() {
       prefs.autoEliminarDias = parseInt(selAuto.value, 10) || 0;
-      localStorage.setItem('kerix_prefs', JSON.stringify(prefs));
+      guardarPrefs();
     });
   }
   var selRot = document.getElementById('prefRotacionClaves');
   if (selRot) {
-    selRot.value = String(prefs.rotacionClavesDias);
+    selRot.value = String(prefs.rotacionClavesDias || 0);
     selRot.addEventListener('change', function() {
       prefs.rotacionClavesDias = parseInt(selRot.value, 10) || 0;
-      localStorage.setItem('kerix_prefs', JSON.stringify(prefs));
+      guardarPrefs();
     });
   }
   var chkPriv = document.getElementById('toggleModoPrivado');
   if (chkPriv) { chkPriv.checked = !!prefs.soloContactos; chkPriv.addEventListener('change', toggleModoPrivado); }
+
+  var selEf = document.getElementById('prefEfimero');
+  if (selEf) {
+    selEf.value = prefs.ephemeralDelete || 'off';
+    selEf.addEventListener('change', function() { prefs.ephemeralDelete = selEf.value; guardarPrefs(); });
+  }
+  var chkSolo = document.getElementById('prefSoloContactos');
+  if (chkSolo) {
+    chkSolo.checked = !!prefs.soloContactos;
+    chkSolo.addEventListener('change', function() { prefs.soloContactos = !!chkSolo.checked; guardarPrefs(); if (chkPriv) chkPriv.checked = prefs.soloContactos; });
+  }
+  var selPage = document.getElementById('prefPageSize');
+  if (selPage) {
+    selPage.value = String(prefs.pageSize || 30);
+    selPage.addEventListener('change', function() { prefs.pageSize = parseInt(selPage.value, 10) || 30; guardarPrefs(); });
+  }
+  var chkSync = document.getElementById('prefSyncIncremental');
+  if (chkSync) {
+    chkSync.checked = !!prefs.syncIncremental;
+    chkSync.addEventListener('change', function() { prefs.syncIncremental = !!chkSync.checked; guardarPrefs(); });
+  }
+  var chkNativas = document.getElementById('prefNotifNativas');
+  if (chkNativas) {
+    chkNativas.checked = !!prefsNotificaciones.nativas;
+    chkNativas.addEventListener('change', function() { prefsNotificaciones.nativas = !!chkNativas.checked; guardarPrefsNotif(); });
+  }
+  var chkCont = document.getElementById('prefNotifContenido');
+  if (chkCont) {
+    chkCont.checked = !!prefsNotificaciones.mostrarContenido;
+    chkCont.addEventListener('change', function() { prefsNotificaciones.mostrarContenido = !!chkCont.checked; guardarPrefsNotif(); });
+  }
+  var btnCache = document.getElementById('btnBorrarCacheLocal');
+  if (btnCache) {
+    btnCache.addEventListener('click', async function() {
+      var n = limpiarCacheSincronizacionLocal();
+      await customAlert('🧹 Caché local de sincronización borrado (' + n + ' claves).');
+    });
+  }
 }
 
 // ============================================
@@ -771,6 +1034,7 @@ async function eliminarContactoActual() {
   localStorage.removeItem('last_msg_' + contactoActual);
   localStorage.removeItem('clave_pub_' + contactoActual);
   localStorage.removeItem('pin_bloqueado_' + contactoActual);
+  localStorage.removeItem(claveSyncCursor(contactoActual));
   delete mensajesNoLeidos[contactoActual];
   renderizarListaChats(); renderizarContactos();
   cerrarChat();
@@ -835,7 +1099,7 @@ async function enviarArchivoAdjunto(files) {
       pin_remitente: miPIN,
       pin_destinatario: contactoActual,
       mensaje_cifrado: JSON.stringify(meta),
-      nonce: meta.iv,
+      nonce: null,
       enviado_en: new Date().toISOString(),
       leido: false,
       tipo_mensaje: 'file-e2ee'
@@ -861,7 +1125,7 @@ async function mostrarArchivoAdjunto(files) { return enviarArchivoAdjunto(files)
 window.abrirMenu = abrirMenu; window.cerrarMenu = cerrarMenu; window.cambiarTab = cambiarTab; window.abrirChat = abrirChat; window.cerrarChat = cerrarChat;
 window.mostrarModalAgregar = mostrarModalAgregar; window.cerrarModalAgregar = cerrarModalAgregar; window.agregarContacto = agregarContacto;
 window.enviarMensaje = enviarMensaje; window.customAlert = customAlert; window.customConfirm = customConfirm; window.customPrompt = customPrompt;
-window.generarPIN = generarPIN; window.copiarPIN = copiarPIN; window.exportarConfiguracion = exportarConfiguracion; window.limpiarChatActual = limpiarChatActual;
+window.generarPIN = generarPIN; window.copiarPIN = copiarPIN; window.exportarConfiguracion = exportarConfiguracion; window.limpiarChatActual = limpiarChatActual; window.cargarHistorial = cargarHistorial;
 window.ejecutarResetEmergencia = ejecutarResetEmergencia; window.renderizarListaChats = renderizarListaChats; window.renderizarContactos = renderizarContactos; window.procesarMensajeEntrante = procesarMensajeEntrante;
 window.validarPIN = validarPIN; window.desbloquearApp = desbloquearApp; window.recuperarPIN = recuperarPIN; window.configurarNuevoPIN = configurarNuevoPIN;
 window.cambiarPIN = cambiarPIN; window.resetEmergenciaCompleto = resetEmergenciaCompleto; window.toggleModoPrivado = toggleModoPrivado;

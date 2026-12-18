@@ -291,4 +291,14 @@ window.addEventListener('DOMContentLoaded', function() {
       if (typeof window.alternarCamaraLlamada === 'function') window.alternarCamaraLlamada();
     });
   }
+
+  // --- Cargar más mensajes (paginación) ---
+  var btnCargarMas = document.getElementById('btnCargarMas');
+  if (btnCargarMas) {
+    btnCargarMas.addEventListener('click', function() {
+      if (typeof window.cargarHistorial === 'function' && window.contactoActual) {
+        window.cargarHistorial(window.contactoActual, { cargarMas: true });
+      }
+    });
+  }
 });
