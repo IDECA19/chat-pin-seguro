@@ -125,7 +125,7 @@ var translations = {
 
     // Mensajes de sistema (alertas y confirmaciones)
     'espera_momento': '⏱️ Espera un momento antes de enviar otro mensaje.',
-    'pin_invalido': 'PIN inválido (debe contener entre 4 y 6 números).',
+    'pin_invalido': 'PIN inválido (debe tener exactamente 8 caracteres hexadecimales).',
     'pins_no_coinciden': 'Los PINs ingresados no coinciden.',
     'guarda_codigo_recuperacion': '⚠️ GUARDA ESTE CÓDIGO DE RECUPERACIÓN:\n{codigo}\nSi olvidas tu PIN, lo necesitarás obligatoriamente para no perder el acceso.\n¿Ya lo copiaste y guardaste en un lugar seguro?',
     'operacion_cancelada': 'Operación cancelada. Debes guardar el código de recuperación.',
@@ -133,7 +133,7 @@ var translations = {
     'titulo_recuperacion': '🔑 Recuperación',
     'ingresa_codigo_recuperacion': 'Ingresa tu código de recuperación (formato XXXX-XXXX-...):',
     'titulo_nuevo_pin': '🔑 Nuevo PIN',
-    'ingresa_nuevo_pin': 'Ingresa tu nuevo PIN de acceso (4-6 dígitos):',
+    'ingresa_nuevo_pin': 'Ingresa tu nuevo PIN de acceso (8 caracteres hexadecimales):',
     'titulo_confirma_pin': '🔑 Confirmar PIN',
     'confirma_nuevo_pin': 'Confirma tu nuevo PIN:',
     'pin_restablecido': '✅ Tu PIN ha sido restablecido exitosamente.',
@@ -416,7 +416,7 @@ var translations = {
 
     // System messages
     'espera_momento': '⏱️ Wait a moment before sending another message.',
-    'pin_invalido': 'Invalid PIN (must contain between 4 and 6 numbers).',
+    'pin_invalido': 'Invalid PIN (must contain exactly 8 hexadecimal characters).',
     'pins_no_coinciden': 'The entered PINs do not match.',
     'guarda_codigo_recuperacion': '⚠️ SAVE THIS RECOVERY CODE:\n{codigo}\nIf you forget your PIN, you will obligatorily need this to not lose access.\nDid you copy it and save it in a safe place?',
     'operacion_cancelada': 'Operation canceled. You must save the recovery code.',
@@ -424,7 +424,7 @@ var translations = {
     'titulo_recuperacion': '🔑 Recovery',
     'ingresa_codigo_recuperacion': 'Enter your recovery code (format XXXX-XXXX-...):',
     'titulo_nuevo_pin': '🔑 New PIN',
-    'ingresa_nuevo_pin': 'Enter your new access PIN (4-6 digits):',
+    'ingresa_nuevo_pin': 'Enter your new access PIN (8 hexadecimal characters):',
     'titulo_confirma_pin': '🔑 Confirm PIN',
     'confirma_nuevo_pin': 'Confirm your new PIN:',
     'pin_restablecido': '✅ Your PIN has been successfully reset.',
@@ -707,7 +707,7 @@ var translations = {
 
     // Mensagens do sistema
     'espera_momento': '️ Aguarde um momento antes de enviar outra mensagem.',
-    'pin_invalido': 'PIN inválido (deve conter entre 4 e 6 números).',
+    'pin_invalido': 'PIN inválido (deve ter exatamente 8 caracteres hexadecimales).',
     'pins_no_coinciden': 'Os PINs inseridos não coincidem.',
     'guarda_codigo_recuperacion': '⚠️ GUARDE ESTE CÓDIGO DE RECUPERAÇÃO:\n{codigo}\nSe você esquecer seu PIN, precisará obrigatoriamente disto para não perder o acesso.\nVocê já copiou e salvou em um local seguro?',
     'operacion_cancelada': 'Operação cancelada. Você deve guardar o código de recuperação.',
@@ -715,7 +715,7 @@ var translations = {
     'titulo_recuperacion': '🔑 Recuperação',
     'ingresa_codigo_recuperacion': 'Digite seu código de recuperação (formato XXXX-XXXX-...):',
     'titulo_nuevo_pin': '🔑 Novo PIN',
-    'ingresa_nuevo_pin': 'Digite seu novo PIN de acesso (4-6 dígitos):',
+    'ingresa_nuevo_pin': 'Digite seu novo PIN de acesso (8 caracteres hexadecimais):',
     'titulo_confirma_pin': '🔑 Confirmar PIN',
     'confirma_nuevo_pin': 'Confirme seu novo PIN:',
     'pin_restablecido': '✅ Seu PIN foi redefinido com sucesso.',
@@ -941,7 +941,8 @@ function cambiarIdioma(nuevoIdioma) {
   }
 
   // Atualiza o título da página
-  actualizarBadgeChats();
+  // Actualiza el badge de chats si la función está disponible
+  if (typeof actualizarBadgeChats === 'function') actualizarBadgeChats();
 
   console.log('Idioma alterado para:', idiomaActual);
 }

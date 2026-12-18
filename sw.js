@@ -2,7 +2,7 @@
  * sw.js - Service Worker robusto para KERIX_SECURE
  */
 
-var CACHE_NAME = 'kerix-secure-v2';
+var CACHE_NAME = 'kerix-secure-v4';
 var ASSETS = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ var ASSETS = [
   './manifest.json',
   './icon.png',
   './badge.png',
+  './translations.js',
   './js/app.js',
   './js/crypto.js',
   './js/security.js',
@@ -58,23 +59,32 @@ self.addEventListener('activate', function(e) {
 
 // Estrategia: Network First, Fallback to Cache
 self.addEventListener('fetch', function(e) {
-  // Evitar interceptar llamadas externas a Supabase o WebSockets
-  if (e.request.url.includes('supabase.co') || e.request.url.includes('websocket')) {
+  if (e.request.method !== 'GET') return;
+
+  var url = new URL(e.request.url);
+  // Evitar interceptar llamadas externas (Supabase, CDNs, websockets, etc.)
+  if (url.origin !== self.location.origin) {
     return;
   }
-  
+
   e.respondWith(
     fetch(e.request).then(function(res) {
-      if (!res || res.status !== 200 || res.type !== 'basic') {
-        return res;
+      if (res && res.status === 200 && res.type === 'basic') {
+        var resClone = res.clone();
+        caches.open(CACHE_NAME).then(function(cache) {
+          cache.put(e.request, resClone);
+        });
       }
-      var resClone = res.clone();
-      caches.open(CACHE_NAME).then(function(cache) {
-        cache.put(e.request, resClone);
-      });
       return res;
     }).catch(function() {
-      return caches.match(e.request);
+      return caches.match(e.request).then(function(cached) {
+        if (cached) return cached;
+        // Fallback de navegación para uso offline.
+        if (e.request.mode === 'navigate') {
+          return caches.match('./index.html');
+        }
+        return undefined;
+      });
     })
   );
 });

@@ -9,7 +9,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://cdn.jsdelivr.net;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; frame-ancestors 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://cdn.jsdelivr.net; media-src 'self' blob:;">
+  <meta name="referrer" content="no-referrer">
   <link rel="stylesheet" href="css/styles.css">
   <script>
     if ('serviceWorker' in navigator) {
@@ -61,12 +62,12 @@
       <div class="bloqueo-icono">🔑</div>
       <div class="bloqueo-titulo">Kerix Chat</div>
       <div class="bloqueo-subtitulo">Introduce tu PIN de seguridad para acceder al entorno seguro</div>
-      <input type="password" id="pinAccesoInput" placeholder="••••••••" maxlength="8">
+      <input type="password" id="pinAccesoInput" placeholder="••••••••" maxlength="8" autocomplete="off" autocorrect="off" spellcheck="false" inputmode="text">
       <div id="errorPIN">❌ PIN de acceso incorrecto</div>
       
       <div class="bloqueo-acciones">
         <button id="btnDesbloquear" class="bloqueo-btn bloqueo-btn-primary">Desbloquear</button>
-        <button id="btnConfigPIN" class="bloqueo-btn bloqueo-btn-warning" style="display:none;">Configurar PIN nuevo</button>
+        <button id="btnConfigPIN" class="bloqueo-btn bloqueo-btn-warning">Configurar PIN nuevo</button>
         <button id="btnRecuperar" class="bloqueo-btn bloqueo-btn-secondary">Olvidé mi PIN</button>
         <button id="btnReset" class="bloqueo-btn bloqueo-btn-danger">Reset de Emergencia</button>
       </div>
@@ -165,6 +166,7 @@
       <div class="menu-header">
         <div class="menu-header-pin" id="menuMiPin">00000000</div>
         <div class="menu-header-label">TU PIN ANÓNIMO DE ACCESO</div>
+        <div id="estadoSeguridadPanel" style="margin-top:8px; font-size:12px; color:#8696a0;"></div>
         <button style="margin-top:10px;" id="btnCopiarPIN">Copiar PIN</button>
       </div>
       <div class="menu-items">
@@ -186,7 +188,7 @@
         <div class="modal-body">
           <div class="form-group">
             <label>Introduce el PIN anónimo del contacto:</label>
-            <input type="text" id="nuevoContactoPin" class="modal-input" placeholder="Ej: A1B2C3D4" maxlength="8">
+            <input type="text" id="nuevoContactoPin" class="modal-input" placeholder="Ej: A1B2C3D4" maxlength="8" autocomplete="off" autocorrect="off" spellcheck="false">
           </div>
           <button class="modal-btn modal-btn-primary" id="btnAgregarContacto">Agregar e Iniciar Chat</button>
         </div>
@@ -248,5 +250,6 @@
   <script src="js/notifications.js"></script>
   <script src="js/webrtc.js"></script>
   <script src="js/event-listeners.js"></script>
+  <script src="translations.js"></script>
 </body>
 </html>
