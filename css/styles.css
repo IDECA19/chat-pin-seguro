@@ -759,6 +759,11 @@ body {
   display: flex !important; 
 }
 
+/* Diálogos (alert/confirm/prompt) por encima de otros modales */
+#customAlert, #customConfirm, #customPrompt {
+  z-index: 10300 !important;
+}
+
 .modal { 
   background: #1f2c34; 
   border-radius: 16px; 

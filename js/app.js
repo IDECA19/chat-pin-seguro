@@ -244,12 +244,37 @@ async function exportarConfiguracion() {
 }
 
 async function limpiarChatActual() {
-  if (!contactoActual) return; var conf = await customConfirm('¿Vaciar por completo esta conversación en la nube?'); if (!conf) return;
+  if (!contactoActual) return;
+  var conf = await customConfirm('¿Vaciar por completo esta conversación en la nube?');
+  if (!conf) return;
+
+  var borradoRemoto = false;
   if (typeof clienteSupabase !== 'undefined' && clienteSupabase) {
-    try { await clienteSupabase.from('mensajes').delete().or('and(pin_remitente.eq.' + miPIN + ',pin_destinatario.eq.' + contactoActual + '),and(pin_remitente.eq.' + contactoActual + ',pin_destinatario.eq.' + miPIN + ')'); } catch(e) { console.error(e); }
+    try {
+      var r1 = await clienteSupabase.from('mensajes').delete()
+        .eq('pin_remitente', miPIN).eq('pin_destinatario', contactoActual).select('id');
+      var r2 = await clienteSupabase.from('mensajes').delete()
+        .eq('pin_remitente', contactoActual).eq('pin_destinatario', miPIN).select('id');
+      if (r1.error) throw r1.error;
+      if (r2.error) throw r2.error;
+      borradoRemoto = true;
+      var n = ((r1.data && r1.data.length) || 0) + ((r2.data && r2.data.length) || 0);
+      console.log('Mensajes borrados en servidor:', n);
+    } catch (e) {
+      console.error('Error borrando historial remoto:', e);
+      borradoRemoto = false;
+    }
   }
-  localStorage.removeItem('last_msg_' + contactoActual); var zona = document.getElementById('zonaMensajes'); if (zona) zona.innerHTML = '';
-  renderizarListaChats(); await customAlert('🧹 Conversación vaciada.');
+
+  localStorage.removeItem('last_msg_' + contactoActual);
+  var zona = document.getElementById('zonaMensajes');
+  if (zona) zona.innerHTML = '';
+  renderizarListaChats();
+  if (borradoRemoto) {
+    await customAlert('🧹 Conversación vaciada.');
+  } else {
+    await customAlert('⚠️ Se limpió la vista local, pero no se pudo borrar en el servidor (revisa conexión o políticas RLS de DELETE en Supabase).');
+  }
 }
 
 async function eliminarMensajeIndividual(idMensaje, elementoDom) {
@@ -265,6 +290,65 @@ async function ejecutarResetEmergencia() {
 // ============================================
 // ENVÍO, RECEPCIÓN Y RENDERING EN TIEMPO REAL
 // ============================================
+function appendFileMessageToUI(payload, enviado) {
+  var zona = document.getElementById('zonaMensajes'); if (!zona) return;
+  var m = document.createElement('div'); m.className = 'mensaje ' + (enviado ? 'mensaje-enviado' : 'mensaje-recibido');
+  var meta = null;
+  try { meta = JSON.parse(payload.mensaje_cifrado); } catch (e) { meta = null; }
+  var nombre = (meta && meta.nombre) ? meta.nombre : 'archivo';
+  var tam = (meta && meta.tamano) ? (' (' + Math.ceil(meta.tamano / 1024) + ' KB)') : '';
+  var btn = document.createElement('button');
+  btn.className = 'modal-btn modal-btn-secondary';
+  btn.style.marginTop = '6px';
+  btn.textContent = '⬇️ Descargar y descifrar';
+  btn.addEventListener('click', async function() {
+    btn.disabled = true; btn.textContent = 'Descifrando...';
+    try { await descargarArchivoCifrado(payload); btn.textContent = '✅ Descargado'; }
+    catch (e) { console.error(e); btn.disabled = false; btn.textContent = '⬇️ Reintentar'; if (typeof customAlert === 'function') customAlert('❌ No se pudo descargar/descifrar el archivo.'); }
+  });
+  var texto = document.createElement('div');
+  texto.className = 'mensaje-texto';
+  texto.textContent = '📎 ' + nombre + tam;
+  var metaEl = document.createElement('div');
+  metaEl.className = 'mensaje-meta';
+  metaEl.textContent = (new Date()).toLocaleTimeString();
+  m.appendChild(texto);
+  m.appendChild(btn);
+  m.appendChild(metaEl);
+  zona.appendChild(m);
+  zona.scrollTop = zona.scrollHeight;
+}
+
+async function descargarArchivoCifrado(payload) {
+  var meta = JSON.parse(payload.mensaje_cifrado);
+  if (!meta || !meta.storagePath || !meta.iv) throw new Error('Metadatos inválidos');
+  var soyRemitente = payload.pin_remitente === miPIN;
+  var wrapped = soyRemitente ? meta.wrappedKeyEmisor : meta.wrappedKeyReceptor;
+  if (!wrapped) throw new Error('Falta llave envuelta');
+  var miPriv = localStorage.getItem('clave_privada_' + miPIN);
+  if (!miPriv) throw new Error('Falta clave privada');
+
+  // Descargar blob cifrado
+  var dl = await clienteSupabase.storage.from('chat-files').download(meta.storagePath);
+  if (dl.error) throw dl.error;
+  var encBuf = await dl.data.arrayBuffer();
+
+  // Desenrollar AES
+  function b64ToBuf(b64) { var bin = atob((b64||'').trim()); var bytes = new Uint8Array(bin.length); for (var i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i); return bytes.buffer; }
+  var pemContents = miPriv.replace(/-----BEGIN PRIVATE KEY-----/, '').replace(/-----END PRIVATE KEY-----/, '').replace(/[\r\n\s]+/g, '');
+  var privKey = await crypto.subtle.importKey('pkcs8', b64ToBuf(pemContents), { name: 'RSA-OAEP', hash: 'SHA-256' }, true, ['decrypt']);
+  var rawAes = await crypto.subtle.decrypt({ name: 'RSA-OAEP' }, privKey, b64ToBuf(wrapped));
+  var aesKey = await crypto.subtle.importKey('raw', rawAes, { name: 'AES-GCM', length: 256 }, true, ['decrypt']);
+  var plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(b64ToBuf(meta.iv)) }, aesKey, encBuf);
+
+  var blob = new Blob([plainBuf], { type: meta.mime || 'application/octet-stream' });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url; a.download = meta.nombre || 'archivo';
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 function appendMessageToUI(pinRemitente, texto, enviado, idMensaje) {
   var zona = document.getElementById('zonaMensajes'); if (!zona) return;
   var m = document.createElement('div'); m.className = 'mensaje ' + (enviado ? 'mensaje-enviado' : 'mensaje-recibido');
@@ -308,6 +392,18 @@ async function procesarMensajeEntrante(payload) {
   var de = payload.pin_remitente, para = payload.pin_destinatario; if (para !== miPIN) return;
   if (de && esPINBloqueado(de)) return;
   if (prefs.soloContactos && de && !localStorage.getItem('contacto_' + de)) return;
+
+  if (payload.tipo_mensaje === 'file-e2ee') {
+    localStorage.setItem('last_msg_' + de, '📎 Archivo');
+    if (contactoActual === de) { appendFileMessageToUI(payload, false); }
+    else { mensajesNoLeidos[de] = (mensajesNoLeidos[de] || 0) + 1; actualizarBadgeChats(); }
+    if (typeof window.dispararNotificacionVisual === 'function') {
+      window.dispararNotificacionVisual(de, '📎 Archivo recibido');
+    }
+    renderizarListaChats();
+    return;
+  }
+
   var textoClaro = '[Cifrado E2EE]';
   if (payload.tipo_mensaje === 'e2ee' && typeof window.descifrarMensajeE2EE === 'function') {
     try {
@@ -351,6 +447,10 @@ async function cargarHistorial(contactoPin) {
     var zona = document.getElementById('zonaMensajes'); if (zona) zona.innerHTML = '';
     for (var i = 0; i < mensajes.length; i++) {
       var m = mensajes[i], soyRemitente = (m.pin_remitente === miPIN), textoFinal = '[Cifrado]';
+      if (m.tipo_mensaje === 'file-e2ee') {
+        appendFileMessageToUI(m, soyRemitente);
+        continue;
+      }
       if (m.tipo_mensaje === 'e2ee' && typeof window.descifrarMensajeE2EE === 'function') {
         try {
           var partes = m.mensaje_cifrado.split('|');
@@ -502,21 +602,31 @@ function ocultarPantallaBloqueo() {
 }
 
 async function desbloquearApp() {
-  var input = document.getElementById('pinAccesoInput');
-  var pin = input ? input.value.trim() : '';
-  var err = document.getElementById('errorPIN');
-  if (!esAccessPINValido(pin) || !(await verificarAccessPIN(pin))) {
-    if (err) { err.style.display = 'block'; err.innerText = '❌ PIN de acceso incorrecto'; }
+  try {
+    var input = document.getElementById('pinAccesoInput');
+    var pin = input ? input.value.trim() : '';
+    var err = document.getElementById('errorPIN');
+    if (!esAccessPINValido(pin) || !(await verificarAccessPIN(pin))) {
+      if (err) { err.style.display = 'block'; err.innerText = '❌ PIN de acceso incorrecto'; }
+      return false;
+    }
+    if (err) err.style.display = 'none';
+    if (input) input.value = '';
+    ocultarPantallaBloqueo();
+    if (!miPIN) generarPIN();
+    cambiarTab('chats');
+    // Recargar conversación activa si existía (la vista se limpia al bloquear).
+    if (contactoActual) cargarHistorial(contactoActual);
+    // Re-registrar push si ya hay permiso (no bloquea la UI)
+    if (typeof window.registrarPushSubscription === 'function' && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      window.registrarPushSubscription().catch(function(){});
+    }
+    return true;
+  } catch (e) {
+    console.error('Error al desbloquear:', e);
+    if (typeof customAlert === 'function') await customAlert('❌ No se pudo desbloquear. Intenta de nuevo.');
     return false;
   }
-  if (err) err.style.display = 'none';
-  if (input) input.value = '';
-  ocultarPantallaBloqueo();
-  if (!miPIN) generarPIN();
-  cambiarTab('chats');
-  // Recargar conversación activa si existía (la vista se limpia al bloquear).
-  if (contactoActual) cargarHistorial(contactoActual);
-  return true;
 }
 
 async function recuperarPIN() {
@@ -667,12 +777,85 @@ async function eliminarContactoActual() {
   await customAlert('✅ Contacto eliminado.');
 }
 
-async function mostrarArchivoAdjunto(files) {
+async function enviarArchivoAdjunto(files) {
   if (!files || !files.length) return;
-  await customAlert('📎 Archivo listo para enviar: ' + files[0].name, '📎');
   var input = document.getElementById('archivoInput');
-  if (input) input.value = '';
+  var file = files[0];
+  if (!contactoActual) { await customAlert('Selecciona un contacto primero.'); if (input) input.value = ''; return; }
+  if (!miPIN) { await customAlert('❌ No hay identidad local activa.'); if (input) input.value = ''; return; }
+  if (file.size > 10 * 1024 * 1024) { await customAlert('❌ El archivo supera el límite de 10 MB.'); if (input) input.value = ''; return; }
+
+  var clavePubContacto = localStorage.getItem('clave_pub_' + contactoActual);
+  var clavePubPropia = localStorage.getItem('clave_pub_propia_' + miPIN);
+  if (!clavePubContacto && typeof SupabaseUsuarios !== 'undefined') {
+    try { var u = await SupabaseUsuarios.obtenerUsuario(contactoActual); if (u && u.clave_publica) { clavePubContacto = u.clave_publica; localStorage.setItem('clave_pub_' + contactoActual, clavePubContacto); } } catch (e) { console.error(e); }
+  }
+  if (!clavePubContacto || !clavePubPropia) { await customAlert('❌ Faltan llaves criptográficas para enviar el archivo.'); if (input) input.value = ''; return; }
+  if (typeof clienteSupabase === 'undefined' || !clienteSupabase) { await customAlert('❌ Conexión no disponible.'); if (input) input.value = ''; return; }
+
+  try {
+    await customAlert('🔐 Cifrando y enviando archivo...', '📎');
+    var buffer = await file.arrayBuffer();
+    var aesKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+    var iv = crypto.getRandomValues(new Uint8Array(12));
+    var encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, aesKey, buffer);
+    var rawAes = await crypto.subtle.exportKey('raw', aesKey);
+
+    async function wrapKey(pubPem) {
+      var clean = pubPem.replace(/-----BEGIN PUBLIC KEY-----/, '').replace(/-----END PUBLIC KEY-----/, '').replace(/[\r\n\s]+/g, '');
+      var bin = atob(clean);
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      var pubKey = await crypto.subtle.importKey('spki', bytes.buffer, { name: 'RSA-OAEP', hash: 'SHA-256' }, true, ['encrypt']);
+      var wrapped = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, pubKey, rawAes);
+      return arrayBufferToBase64(wrapped);
+    }
+
+    var wrappedReceptor = await wrapKey(clavePubContacto);
+    var wrappedEmisor = await wrapKey(clavePubPropia);
+
+    var safeName = (file.name || 'archivo').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
+    var path = miPIN + '/' + Date.now() + '_' + Math.random().toString(16).slice(2) + '_' + safeName + '.enc';
+
+    var up = await clienteSupabase.storage.from('chat-files').upload(path, new Blob([encrypted]), { contentType: 'application/octet-stream', upsert: false });
+    if (up.error) throw up.error;
+
+    var meta = {
+      tipo: 'file-e2ee-v1',
+      nombre: file.name || 'archivo',
+      mime: file.type || 'application/octet-stream',
+      tamano: file.size,
+      storagePath: path,
+      iv: arrayBufferToBase64(iv.buffer),
+      wrappedKeyReceptor: wrappedReceptor,
+      wrappedKeyEmisor: wrappedEmisor
+    };
+
+    var mensajeDB = {
+      pin_remitente: miPIN,
+      pin_destinatario: contactoActual,
+      mensaje_cifrado: JSON.stringify(meta),
+      nonce: meta.iv,
+      enviado_en: new Date().toISOString(),
+      leido: false,
+      tipo_mensaje: 'file-e2ee'
+    };
+    var data = await SupabaseMensajes.enviarMensajePayload(mensajeDB);
+    var idCreado = (data && data[0]) ? data[0].id : 'temp_' + Date.now();
+    localStorage.setItem('last_msg_' + contactoActual, '📎 Archivo');
+    appendMessageToUI(miPIN, '📎 ' + (file.name || 'archivo'), true, idCreado);
+    renderizarListaChats();
+    await customAlert('✅ Archivo cifrado enviado.', '📎');
+  } catch (e) {
+    console.error('Error enviando archivo:', e);
+    await customAlert('❌ No se pudo enviar el archivo. Verifica que el bucket "chat-files" exista en Supabase y tenga permisos.');
+  } finally {
+    if (input) input.value = '';
+  }
 }
+
+// Compat: nombre anterior
+async function mostrarArchivoAdjunto(files) { return enviarArchivoAdjunto(files); }
 
 // Exposición Global Completa
 window.abrirMenu = abrirMenu; window.cerrarMenu = cerrarMenu; window.cambiarTab = cambiarTab; window.abrirChat = abrirChat; window.cerrarChat = cerrarChat;

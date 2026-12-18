@@ -135,6 +135,12 @@ window.addEventListener('DOMContentLoaded', function() {
   // Búsqueda de ítems genéricos del menú
   var menuItems = document.querySelectorAll('.menu-item');
   menuItems.forEach(function(item) {
+    if (item.innerText.includes('Ajustes Generales')) {
+      item.addEventListener('click', function() {
+        if (typeof window.cambiarTab === 'function') window.cambiarTab('ajustes');
+        if (typeof window.cerrarMenu === 'function') window.cerrarMenu();
+      });
+    }
     if (item.classList.contains('danger') || item.innerText.includes('Reset')) {
       item.addEventListener('click', function() {
         if (typeof window.resetEmergenciaCompleto === 'function') window.resetEmergenciaCompleto();
@@ -148,14 +154,27 @@ window.addEventListener('DOMContentLoaded', function() {
     if (item.innerText.includes('Seguridad')) {
       item.addEventListener('click', function() {
         if (typeof window.verificarSeguridadEntorno === 'function') window.verificarSeguridadEntorno();
+        var estado = document.getElementById('estadoSeguridadPanel');
+        var msg = estado ? estado.innerText : 'Estado de seguridad no disponible.';
+        if (typeof window.customAlert === 'function') window.customAlert(msg, '🛡️');
       });
     }
     if (item.innerText.includes('Notificaciones')) {
-      item.addEventListener('click', function() {
-        if (typeof window.solicitarPermisoNotificaciones === 'function') {
-          window.solicitarPermisoNotificaciones().then(function() {
-            window.customAlert('🔔 Preferencias de Notificaciones de sistema sincronizadas.');
-          });
+      item.addEventListener('click', async function() {
+        try {
+          if (typeof window.solicitarPermisoNotificaciones === 'function') {
+            await window.solicitarPermisoNotificaciones();
+          }
+          if (typeof window.registrarPushSubscription === 'function') {
+            var sub = await window.registrarPushSubscription();
+            if (sub) {
+              if (typeof window.customAlert === 'function') window.customAlert('🔔 Notificaciones y Push activados correctamente.');
+            } else {
+              if (typeof window.customAlert === 'function') window.customAlert('🔔 Notificaciones activadas. (Push no configurado: falta VAPID_PUBLIC_KEY o soporte del navegador).');
+            }
+          }
+        } catch (e) {
+          if (typeof window.customAlert === 'function') window.customAlert('❌ No se pudo activar notificaciones/push.');
         }
       });
     }
@@ -218,24 +237,28 @@ window.addEventListener('DOMContentLoaded', function() {
   var btnEditarAlias = document.getElementById('btnEditarAlias');
   if (btnEditarAlias) {
     btnEditarAlias.addEventListener('click', function() {
+      if (typeof window.cerrarModalOpcionesChat === 'function') window.cerrarModalOpcionesChat();
       if (typeof window.editarAliasContacto === 'function') window.editarAliasContacto();
     });
   }
   var btnLimpiarChat = document.getElementById('btnLimpiarChat');
   if (btnLimpiarChat) {
     btnLimpiarChat.addEventListener('click', function() {
+      if (typeof window.cerrarModalOpcionesChat === 'function') window.cerrarModalOpcionesChat();
       if (typeof window.limpiarChatActual === 'function') window.limpiarChatActual();
     });
   }
   var btnBloquearPIN = document.getElementById('btnBloquearPIN');
   if (btnBloquearPIN) {
     btnBloquearPIN.addEventListener('click', function() {
+      if (typeof window.cerrarModalOpcionesChat === 'function') window.cerrarModalOpcionesChat();
       if (typeof window.bloquearContactoActual === 'function') window.bloquearContactoActual();
     });
   }
   var btnEliminarContacto = document.getElementById('btnEliminarContacto');
   if (btnEliminarContacto) {
     btnEliminarContacto.addEventListener('click', function() {
+      if (typeof window.cerrarModalOpcionesChat === 'function') window.cerrarModalOpcionesChat();
       if (typeof window.eliminarContactoActual === 'function') window.eliminarContactoActual();
     });
   }
