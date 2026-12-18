@@ -145,6 +145,11 @@ window.addEventListener('DOMContentLoaded', function() {
         if (typeof window.cambiarPIN === 'function') window.cambiarPIN();
       });
     }
+    if (item.innerText.includes('Seguridad')) {
+      item.addEventListener('click', function() {
+        if (typeof window.verificarSeguridadEntorno === 'function') window.verificarSeguridadEntorno();
+      });
+    }
     if (item.innerText.includes('Notificaciones')) {
       item.addEventListener('click', function() {
         if (typeof window.solicitarPermisoNotificaciones === 'function') {
@@ -177,6 +182,90 @@ window.addEventListener('DOMContentLoaded', function() {
       if (e.key === 'Enter') {
         if (typeof window.desbloquearApp === 'function') window.desbloquearApp();
       }
+    });
+  }
+
+  // --- PIN DE ACCESO: configurar / recuperar ---
+  var btnConfigPIN = document.getElementById('btnConfigPIN');
+  if (btnConfigPIN) {
+    btnConfigPIN.addEventListener('click', function() {
+      if (typeof window.configurarNuevoPIN === 'function') window.configurarNuevoPIN();
+    });
+  }
+  var btnRecuperar = document.getElementById('btnRecuperar');
+  if (btnRecuperar) {
+    btnRecuperar.addEventListener('click', function() {
+      if (typeof window.recuperarPIN === 'function') window.recuperarPIN();
+    });
+  }
+
+  // --- Modo Privado ---
+  // El listener se registra en inicializarPreferencias() (app.js) para evitar duplicados.
+
+  // --- Modal de opciones del chat ---
+  var btnOpcionesChat = document.getElementById('btnOpcionesChat');
+  if (btnOpcionesChat) {
+    btnOpcionesChat.addEventListener('click', function() {
+      if (typeof window.abrirOpcionesChat === 'function') window.abrirOpcionesChat();
+    });
+  }
+  var btnCerrarModalOpcionesChat = document.getElementById('btnCerrarModalOpcionesChat');
+  if (btnCerrarModalOpcionesChat) {
+    btnCerrarModalOpcionesChat.addEventListener('click', function() {
+      if (typeof window.cerrarModalOpcionesChat === 'function') window.cerrarModalOpcionesChat();
+    });
+  }
+  var btnEditarAlias = document.getElementById('btnEditarAlias');
+  if (btnEditarAlias) {
+    btnEditarAlias.addEventListener('click', function() {
+      if (typeof window.editarAliasContacto === 'function') window.editarAliasContacto();
+    });
+  }
+  var btnLimpiarChat = document.getElementById('btnLimpiarChat');
+  if (btnLimpiarChat) {
+    btnLimpiarChat.addEventListener('click', function() {
+      if (typeof window.limpiarChatActual === 'function') window.limpiarChatActual();
+    });
+  }
+  var btnBloquearPIN = document.getElementById('btnBloquearPIN');
+  if (btnBloquearPIN) {
+    btnBloquearPIN.addEventListener('click', function() {
+      if (typeof window.bloquearContactoActual === 'function') window.bloquearContactoActual();
+    });
+  }
+  var btnEliminarContacto = document.getElementById('btnEliminarContacto');
+  if (btnEliminarContacto) {
+    btnEliminarContacto.addEventListener('click', function() {
+      if (typeof window.eliminarContactoActual === 'function') window.eliminarContactoActual();
+    });
+  }
+
+  // --- Adjuntos de archivos ---
+  var btnAdjuntar = document.getElementById('btnAdjuntar');
+  if (btnAdjuntar) {
+    btnAdjuntar.addEventListener('click', function() {
+      var input = document.getElementById('archivoInput');
+      if (input) input.click();
+    });
+  }
+  var archivoInput = document.getElementById('archivoInput');
+  if (archivoInput) {
+    archivoInput.addEventListener('change', function() {
+      if (typeof window.mostrarArchivoAdjunto === 'function') window.mostrarArchivoAdjunto(archivoInput.files);
+    });
+  }
+
+  // --- Controles de llamada: silenciar y cámara ---
+  var btnSilenciar = document.getElementById('btnSilenciar');
+  if (btnSilenciar) {
+    btnSilenciar.addEventListener('click', function() {
+      if (typeof window.silenciarLlamada === 'function') window.silenciarLlamada();
+    });
+  }
+  var btnCamara = document.getElementById('btnCamara');
+  if (btnCamara) {
+    btnCamara.addEventListener('click', function() {
+      if (typeof window.alternarCamaraLlamada === 'function') window.alternarCamaraLlamada();
     });
   }
 });

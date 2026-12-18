@@ -14,13 +14,15 @@ async function solicitarPermisoNotificaciones() {
 }
 
 function dispararNotificacionVisual(remitentePin, texto) {
-  // Verificar si las notificaciones nativas están permitidas en las preferencias
-  if (typeof prefsNotificaciones !== 'undefined' && !prefsNotificaciones.nativas) return;
+  // Verificar si las notificaciones visuales están habilitadas en las preferencias
+  if (typeof prefsNotificaciones !== 'undefined' && !prefsNotificaciones.visuales) return;
 
   // Alerta de audio sintética empleando la API de síntesis de audio para evitar carga de archivos estáticos
   reproducirSonidoAlerta();
 
-  if ('Notification' in window && Notification.permission === 'granted') {
+  // Notificación nativa solo si está habilitada en las preferencias y el permiso fue concedido
+  if ((typeof prefsNotificaciones === 'undefined' || prefsNotificaciones.nativas) &&
+      'Notification' in window && Notification.permission === 'granted') {
     var alias = typeof window.obtenerNombreContacto === 'function' ? window.obtenerNombreContacto(remitentePin) : remitentePin;
     new Notification('🔒 Kerix Secure (' + alias + ')', {
       body: texto,

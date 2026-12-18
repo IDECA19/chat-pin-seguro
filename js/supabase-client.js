@@ -5,7 +5,14 @@
  */
 
 var clienteSupabase = null;
-var canalRealtime = null;
+var canalesRealtime = {};
+var canalesSuscritos = {};
+
+// Devuelve el PIN de acceso actual (miPIN si está definido, si no el almacenado).
+function pinActual() {
+  if (typeof miPIN !== 'undefined' && miPIN) return miPIN;
+  return localStorage.getItem('kerix_mi_pin') || '';
+}
 
 function inicializarSupabase() {
   if (clienteSupabase) return;
@@ -17,51 +24,102 @@ function inicializarSupabase() {
   console.log('📡 Cliente Supabase sincronizado con el esquema de producción.');
 }
 
+// Devuelve el canal Realtime para un PIN, creándolo si no existe.
+function obtenerCanalRealtime(pin) {
+  if (!pin) return null;
+  if (!clienteSupabase) inicializarSupabase();
+  if (!clienteSupabase) return null;
+  if (!canalesRealtime[pin]) {
+    canalesRealtime[pin] = clienteSupabase.channel('kerix_room_' + pin, {
+      config: { broadcast: { self: false } }
+    });
+  }
+  return canalesRealtime[pin];
+}
+
+// Suscribe un canal y resuelve cuando está conectado.
+function suscribirCanalRealtime(pin) {
+  if (canalesSuscritos[pin]) return Promise.resolve();
+  canalesSuscritos[pin] = true;
+  var canal = obtenerCanalRealtime(pin);
+  if (!canal) return Promise.resolve();
+  return new Promise(function(resolve) {
+    canal.subscribe(function(status) {
+      if (status === 'SUBSCRIBED') resolve();
+    });
+  });
+}
+
 function conectarCanalRealtime() {
   if (!clienteSupabase) inicializarSupabase();
-  if (canalRealtime) canalRealtime.unsubscribe();
-  
-  var pinCanal = typeof miPIN !== 'undefined' && miPIN ? miPIN : localStorage.getItem('kerix_mi_pin');
+  if (!clienteSupabase) return;
+  var pinCanal = pinActual();
   if (!pinCanal) return;
 
-  canalRealtime = clienteSupabase.channel('kerix_room_' + pinCanal, {
-    config: { broadcast: { self: false } }
-  });
+  var canal = obtenerCanalRealtime(pinCanal);
 
-  canalRealtime
+  canal
     .on('broadcast', { event: 'nuevo-mensaje' }, function(response) {
-      if (response.payload && response.payload.pin_destinatario === miPIN) {
+      if (response.payload && response.payload.pin_destinatario === pinActual()) {
         if (typeof window.procesarMensajeEntrante === 'function') {
           window.procesarMensajeEntrante(response.payload);
         }
       }
     })
-    .subscribe(function(status) {
-      if (status === 'SUBSCRIBED') {
-        console.log('✅ Canal Realtime Kerix blindado escuchando la sala: ' + pinCanal);
+    .on('broadcast', { event: 'llamada-oferta' }, function(response) {
+      if (response.payload && response.payload.para === pinActual()) {
+        if (typeof window.procesarOfertaLlamada === 'function') {
+          window.procesarOfertaLlamada(response.payload);
+        }
+      }
+    })
+    .on('broadcast', { event: 'llamada-respuesta' }, function(response) {
+      if (response.payload && response.payload.para === pinActual()) {
+        if (typeof window.procesarRespuestaLlamada === 'function') {
+          window.procesarRespuestaLlamada(response.payload);
+        }
+      }
+    })
+    .on('broadcast', { event: 'ice-candidate' }, function(response) {
+      if (response.payload && response.payload.para === pinActual()) {
+        if (typeof window.procesarIceCandidate === 'function') {
+          window.procesarIceCandidate(response.payload);
+        }
       }
     });
+
+  if (!canalesSuscritos[pinCanal]) {
+    suscribirCanalRealtime(pinCanal).then(function() {
+      console.log('✅ Canal Realtime Kerix conectado.');
+    });
+  }
 }
 
 var SupabaseMensajes = {
   enviarMensajePayload: async function(mensajeObj) {
     if (!clienteSupabase) inicializarSupabase();
+    if (!clienteSupabase) throw new Error('Cliente Supabase no inicializado');
     var { data, error } = await clienteSupabase.from('mensajes').insert([mensajeObj]).select();
     if (error) throw error;
 
     if (clienteSupabase && mensajeObj.pin_destinatario) {
-      var canalDestino = clienteSupabase.channel('kerix_room_' + mensajeObj.pin_destinatario);
-      canalDestino.subscribe(function(status) {
-        if (status === 'SUBSCRIBED') {
-          canalDestino.send({ type: 'broadcast', event: 'nuevo-mensaje', payload: mensajeObj });
+      var destino = mensajeObj.pin_destinatario;
+      var canalDestino = obtenerCanalRealtime(destino);
+      if (canalDestino) {
+        var enviar = function() { canalDestino.send({ type: 'broadcast', event: 'nuevo-mensaje', payload: mensajeObj }); };
+        if (canalesSuscritos[destino]) {
+          enviar();
+        } else {
+          suscribirCanalRealtime(destino).then(enviar);
         }
-      });
+      }
     }
     return data;
   },
 
   descargarHistorial: async function(miPin, contactoPin) {
     if (!clienteSupabase) inicializarSupabase();
+    if (!miPin || !contactoPin) return [];
     var { data, error } = await clienteSupabase
       .from('mensajes')
       .select('*')
@@ -69,7 +127,7 @@ var SupabaseMensajes = {
       .order('enviado_en', { ascending: true });
 
     if (error) throw error;
-    return data;
+    return data || [];
   }
 };
 

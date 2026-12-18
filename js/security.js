@@ -23,8 +23,10 @@ function verificarSeguridadEntorno() {
 }
 
 // Iniciar verificación una vez cargado el DOM
-window.addEventListener('DOMContentLoaded', function() {
-  setTimeout(verificarSeguridadEntorno, 800);
-});
+if (document.readyState === 'loading') {
+  window.addEventListener('DOMContentLoaded', function() { verificarSeguridadEntorno(); });
+} else {
+  verificarSeguridadEntorno();
+}
 
 window.verificarSeguridadEntorno = verificarSeguridadEntorno;

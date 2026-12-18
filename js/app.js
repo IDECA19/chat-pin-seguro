@@ -10,11 +10,10 @@ var DEBUG = false;
 
 var miPIN = '';
 var contactoActual = '';
-var canalRealtime = null;
 var mensajesNoLeidos = {};
 var tabActual = 'chats';
 
-var prefs = { autoEliminarMin: 0, rotacionClavesDias: 0, forwardSecrecy: false };
+var prefs = { autoEliminarDias: 0, rotacionClavesDias: 0, forwardSecrecy: false, soloContactos: false };
 var prefsNotificaciones = { nativas: true, visuales: true, sonido: true, vibracion: true, mostrarContenido: true };
 
 // ============================================
@@ -71,10 +70,13 @@ function mostrarModalAgregar() { var modal = document.getElementById('modalAgreg
 function cerrarModalAgregar() { var modal = document.getElementById('modalAgregarContacto'); if (modal) modal.classList.remove('active'); }
 
 function abrirChat(pin) {
+  if (esPINBloqueado(pin)) { if (typeof customAlert === 'function') customAlert('🚫 PIN bloqueado: ' + pin); return; }
   contactoActual = pin;
   if (mensajesNoLeidos[pin]) { mensajesNoLeidos[pin] = 0; actualizarBadgeChats(); }
   var panel = document.getElementById('panelDerechoPrincipal'); if (panel) panel.classList.add('active');
   var nombre = document.getElementById('chatHeaderNombre'); if (nombre) nombre.innerText = obtenerNombreContacto(pin);
+  var avatar = document.getElementById('chatHeaderAvatar'); if (avatar) avatar.innerText = (obtenerNombreContacto(pin) || pin).charAt(0).toUpperCase();
+  var estado = document.getElementById('chatHeaderEstado'); if (estado) estado.innerText = 'conectado';
   cargarHistorial(pin);
 }
 function cerrarChat() { contactoActual = ''; var panel = document.getElementById('panelDerechoPrincipal'); if (panel) panel.classList.remove('active'); }
@@ -91,16 +93,35 @@ function cambiarTab(tab) {
 }
 
 // ============================================
+// UTILIDADES
+// ============================================
+function escapeHTML(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// ============================================
 // GESTIÓN Y RENDERIZADO DE CONVERSACIONES
 // ============================================
 function renderizarListaChats() {
   var cont = document.getElementById('contenedorChats'); var vacio = document.getElementById('chatsVacio'); if (!cont) return;
   cont.innerHTML = ''; var totalChats = 0;
   for (var i = 0; i < localStorage.length; i++) {
-    var k = localStorage.key(i); if (!k || !k.startsWith('contacto_')) continue; totalChats++;
-    var pin = k.split('_')[1], alias = obtenerNombreContacto(pin), ultimoMsg = localStorage.getItem('last_msg_' + pin) || 'Sin mensajes', noLeidos = mensajesNoLeidos[pin] || 0;
+    var k = localStorage.key(i); if (!k || !k.startsWith('contacto_')) continue;
+    var pinTemp = k.split('_')[1];
+    if (esPINBloqueado(pinTemp)) continue;
+    totalChats++;
+    var pin = pinTemp, alias = obtenerNombreContacto(pin), ultimoMsg = localStorage.getItem('last_msg_' + pin) || 'Sin mensajes', noLeidos = mensajesNoLeidos[pin] || 0;
+    var aliasSeguro = escapeHTML(alias);
+    var pinSeguro = escapeHTML(pin);
+    var ultimoSeguro = escapeHTML(ultimoMsg);
+    var inicial = escapeHTML((alias || pin || '?').charAt(0).toUpperCase());
     var div = document.createElement('div'); div.className = 'chat-item';
-    div.innerHTML = '<div class="chat-avatar">' + alias.charAt(0).toUpperCase() + '</div><div class="chat-info"><div class="chat-nombre">' + alias + ' <span style="font-size:10px;color:#8696a0;">(' + pin + ')</span></div><div class="chat-ultimo">' + ultimoMsg + '</div></div>' + (noLeidos > 0 ? '<div class="badge-no-leido" style="background:#00a884;color:#fff;border-radius:50%;padding:2px 7px;font-size:12px;margin-left:auto;">' + noLeidos + '</div>' : '');
+    div.innerHTML = '<div class="chat-avatar">' + inicial + '</div><div class="chat-info"><div class="chat-nombre">' + aliasSeguro + ' <span style="font-size:10px;color:#8696a0;">(' + pinSeguro + ')</span></div><div class="chat-ultimo">' + ultimoSeguro + '</div></div>' + (noLeidos > 0 ? '<div class="badge-no-leido" style="background:#00a884;color:#fff;border-radius:50%;padding:2px 7px;font-size:12px;margin-left:auto;">' + Number(noLeidos) + '</div>' : '');
     div.addEventListener('click', (function(p) { return function() { abrirChat(p); }; })(pin)); cont.appendChild(div);
   }
   if (vacio) vacio.style.display = totalChats === 0 ? 'block' : 'none';
@@ -110,9 +131,16 @@ function renderizarContactos() {
   var cont = document.getElementById('contenedorContactos'); if (!cont) return; cont.innerHTML = '';
   for (var i = 0; i < localStorage.length; i++) {
     var k = localStorage.key(i); if (!k || !k.startsWith('contacto_')) continue;
+    var pinTemp2 = k.split('_')[1];
+    if (esPINBloqueado(pinTemp2)) continue;
     try {
-      var obj = JSON.parse(localStorage.getItem(k)); var div = document.createElement('div'); div.className = 'chat-item'; div.style.position = 'relative'; div.style.display = 'flex'; div.style.alignItems = 'center';
-      div.innerHTML = '<div class="chat-avatar" style="background:#075e54; flex-shrink: 0;">' + (obj.alias ? obj.alias.charAt(0).toUpperCase() : obj.pin.charAt(0)) + '</div><div class="chat-info" style="flex-grow: 1; margin-left: 10px; padding-right: 80px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;"><div class="chat-nombre" style="font-weight: bold;">' + (obj.alias || obj.pin) + '</div><div class="chat-ultimo" style="font-family: monospace; color:#8696a0; font-size: 12px;">PIN: ' + obj.pin + '</div></div><div style="position: absolute; right: 12px; display: flex; gap: 10px; align-items: center; justify-content: center;"><button style="background:none; border:none; color:#00a884; font-size:16px; cursor:pointer; padding: 4px;" id="edit_'+obj.pin+'">✏️</button><button style="background:none; border:none; color:#ef4444; font-size:18px; cursor:pointer; padding: 4px;" id="del_'+obj.pin+'">✕</button></div>';
+      var obj = JSON.parse(localStorage.getItem(k));
+      if (!obj || !obj.pin) continue;
+      var aliasSeguroC = escapeHTML(obj.alias || obj.pin);
+      var pinSeguroC = escapeHTML(obj.pin);
+      var inicialC = escapeHTML((obj.alias ? obj.alias.charAt(0) : obj.pin.charAt(0)).toUpperCase());
+      var div = document.createElement('div'); div.className = 'chat-item'; div.style.position = 'relative'; div.style.display = 'flex'; div.style.alignItems = 'center';
+      div.innerHTML = '<div class="chat-avatar" style="background:#075e54; flex-shrink: 0;">' + inicialC + '</div><div class="chat-info" style="flex-grow: 1; margin-left: 10px; padding-right: 80px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;"><div class="chat-nombre" style="font-weight: bold;">' + aliasSeguroC + '</div><div class="chat-ultimo" style="font-family: monospace; color:#8696a0; font-size: 12px;">PIN: ' + pinSeguroC + '</div></div><div style="position: absolute; right: 12px; display: flex; gap: 10px; align-items: center; justify-content: center;"><button style="background:none; border:none; color:#00a884; font-size:16px; cursor:pointer; padding: 4px;" id="edit_'+pinSeguroC+'">✏️</button><button style="background:none; border:none; color:#ef4444; font-size:18px; cursor:pointer; padding: 4px;" id="del_'+pinSeguroC+'">✕</button></div>';
       div.querySelector('#edit_' + obj.pin).addEventListener('click', (function(p, currentAlias) { return async function(e) { e.stopPropagation(); var nuevoAlias = await customPrompt('👤 Identificación', 'Cambia el alias para (' + p + '):', currentAlias); if (nuevoAlias !== null) { guardarContactoLocal(p, nuevoAlias.trim()); renderizarContactos(); renderizarListaChats(); } }; })(obj.pin, obj.alias || ""));
       div.querySelector('#del_' + obj.pin).addEventListener('click', (function(p) { return async function(e) { e.stopPropagation(); var conf = await customConfirm('¿Eliminar al contacto ' + p + '?'); if (conf) { localStorage.removeItem('contacto_' + p); localStorage.removeItem('last_msg_' + p); localStorage.removeItem('clave_pub_' + p); renderizarContactos(); renderizarListaChats(); } }; })(obj.pin));
       div.addEventListener('click', (function(p) { return function() { abrirChat(p); }; })(obj.pin)); cont.appendChild(div);
@@ -126,6 +154,8 @@ function guardarContactoLocal(pin, alias) { localStorage.setItem('contacto_' + p
 async function agregarContacto() {
   var inputPin = document.getElementById('nuevoContactoPin'); if (!inputPin) return; var pin = inputPin.value.trim().toUpperCase();
   if (!window.validarPIN || !window.validarPIN(pin)) { customAlert('El PIN debe tener 8 caracteres hexadecimales.'); return; }
+  if (esPINBloqueado(pin)) { customAlert('🚫 Este PIN está bloqueado.'); return; }
+  if (prefs.soloContactos && !localStorage.getItem('contacto_' + pin)) { customAlert('Modo Privado: solo se pueden agregar contactos ya guardados.'); return; }
   if (pin === miPIN) { customAlert('No puedes agregarte a ti mismo.'); return; }
   var alias = await customPrompt('👤 Nueva Identificación', 'Asigna un nombre o alias:', ''); if (alias === null) return;
   guardarContactoLocal(pin, alias.trim());
@@ -136,6 +166,7 @@ async function agregarContacto() {
 }
 
 async function asegurarLlavesYRegistro() {
+  if (!miPIN) return;
   var priv = localStorage.getItem("clave_privada_" + miPIN); var pub = localStorage.getItem("clave_pub_propia_" + miPIN);
   if (!priv || !pub) {
     try {
@@ -153,19 +184,63 @@ async function asegurarLlavesYRegistro() {
 // ============================================
 // RECUPERACIÓN DE UTILIDADES COMPLETAS
 // ============================================
+async function derivarClaveBackup(password, salt) {
+  var enc = new TextEncoder();
+  var baseKey = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: salt, iterations: 250000, hash: 'SHA-256' },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+}
+
+async function cifrarBackupConPassword(obj, password) {
+  var salt = crypto.getRandomValues(new Uint8Array(16));
+  var iv = crypto.getRandomValues(new Uint8Array(12));
+  var key = await derivarClaveBackup(password, salt);
+  var data = new TextEncoder().encode(JSON.stringify(obj));
+  var ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, key, data);
+  return {
+    formato: 'kerix-backup-v1',
+    kdf: 'PBKDF2-SHA256',
+    iteraciones: 250000,
+    salt: arrayBufferToBase64(salt.buffer),
+    iv: arrayBufferToBase64(iv.buffer),
+    ciphertext: arrayBufferToBase64(ct)
+  };
+}
+
 async function exportarConfiguracion() {
   try {
-    var pass = await customPrompt('📦 Backup Seguro', 'Establece una contraseña:', '', 'password'); if (!pass) return;
-    var backupObj = { miPIN: miPIN, timestamp: Date.now(), contactos: {}, previews: {} };
+    var password = await customPrompt('📦 Backup Seguro', 'Establece una contraseña para cifrar el respaldo (mínimo 8 caracteres):', '', 'password');
+    if (password === null) return;
+    if (!password || password.length < 8) { await customAlert('❌ La contraseña debe tener al menos 8 caracteres.'); return; }
+
+    var backupObj = { miPIN: miPIN, timestamp: Date.now(), contactos: {}, claves: {} };
     for (var i = 0; i < localStorage.length; i++) {
       var k = localStorage.key(i); if (!k) continue;
-      if (k.startsWith('contacto_') || k.startsWith('clave_privada_') || k.startsWith('clave_pub_propia_')) backupObj.contactos[k] = localStorage.getItem(k);
-      if (k.startsWith('last_msg_')) backupObj.previews[k] = localStorage.getItem(k);
+      // Exportar solo contactos y llaves propias. No exportar previews de mensajes (pueden contener texto sensible legado).
+      if (k.startsWith('contacto_')) backupObj.contactos[k] = localStorage.getItem(k);
+      if (k === 'clave_privada_' + miPIN || k === 'clave_pub_propia_' + miPIN) backupObj.claves[k] = localStorage.getItem(k);
     }
-    var blob = new Blob([JSON.stringify(backupObj, null, 2)], { type: 'application/json' }), url = URL.createObjectURL(blob), a = document.createElement('a');
-    a.href = url; a.download = 'backup_kerix_' + miPIN + '.json'; document.body.appendChild(a); a.click(); document.body.removeChild(a);
-    await customAlert('✅ Respaldo descargado correctamente.', '📦');
-  } catch (err) { console.error(err); }
+
+    var cifrado = await cifrarBackupConPassword(backupObj, password);
+    var blob = new Blob([JSON.stringify(cifrado, null, 2)], { type: 'application/json' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'backup_kerix_' + (miPIN || 'cuenta') + '.json';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    await customAlert('✅ Respaldo cifrado descargado correctamente.', '📦');
+  } catch (err) {
+    console.error(err);
+    await customAlert('❌ No se pudo generar el respaldo.');
+  }
 }
 
 async function limpiarChatActual() {
@@ -204,7 +279,9 @@ function appendMessageToUI(pinRemitente, texto, enviado, idMensaje) {
 
 async function enviarMensaje() {
   var input = document.getElementById('nuevoMensaje'); if (!input) return; var texto = input.value.trim();
-  if (!texto) return; if (!contactoActual) { await customAlert('Selecciona un contacto primero.'); return; }
+  if (!texto) return;
+  if (!miPIN) { await customAlert('❌ No hay identidad local activa.'); return; }
+  if (!contactoActual) { await customAlert('Selecciona un contacto primero.'); return; }
   var clavePubContacto = localStorage.getItem('clave_pub_' + contactoActual), clavePubPropia = localStorage.getItem('clave_pub_propia_' + miPIN);
   if (!clavePubContacto && typeof SupabaseUsuarios !== 'undefined') {
     try { var u = await SupabaseUsuarios.obtenerUsuario(contactoActual); if (u && u.clave_publica) { clavePubContacto = u.clave_publica; localStorage.setItem('clave_pub_' + contactoActual, clavePubContacto); } } catch(err) { console.error(err); }
@@ -215,19 +292,22 @@ async function enviarMensaje() {
   try {
     // 1. Cifrar usando el modelo híbrido dual original (envoltura receptor + emisor)
     var cif = await window.cifrarMensajeE2EE(texto, clavePubContacto, clavePubPropia);
-    var stringTuberíaClasico = cif.ciphertext + "|" + cif.iv + "|" + cif.wrappedKeyReceptor + "|" + cif.wrappedKeyEmisor;
+    var stringTuberiaClasico = cif.ciphertext + "|" + cif.iv + "|" + cif.wrappedKeyReceptor + "|" + cif.wrappedKeyEmisor;
 
-    var mensajeDB = { pin_remitente: miPIN, pin_destinatario: contactoActual, mensaje_cifrado: stringTuberíaClasico, nonce: cif.iv, enviado_en: new Date().toISOString(), leido: false, tipo_mensaje: 'e2ee' };
+    var mensajeDB = { pin_remitente: miPIN, pin_destinatario: contactoActual, mensaje_cifrado: stringTuberiaClasico, nonce: cif.iv, enviado_en: new Date().toISOString(), leido: false, tipo_mensaje: 'e2ee' };
     var data = null; if (typeof SupabaseMensajes !== 'undefined') data = await SupabaseMensajes.enviarMensajePayload(mensajeDB);
     var idCreado = (data && data[0]) ? data[0].id : "temp_" + Date.now();
 
-    localStorage.setItem('last_msg_' + contactoActual, texto);
+    localStorage.setItem('last_msg_' + contactoActual, '🔒 Mensaje');
     appendMessageToUI(miPIN, texto, true, idCreado); input.value = ''; renderizarListaChats();
   } catch (e) { console.error(e); }
 }
 
 async function procesarMensajeEntrante(payload) {
+  if (!payload) return;
   var de = payload.pin_remitente, para = payload.pin_destinatario; if (para !== miPIN) return;
+  if (de && esPINBloqueado(de)) return;
+  if (prefs.soloContactos && de && !localStorage.getItem('contacto_' + de)) return;
   var textoClaro = '[Cifrado E2EE]';
   if (payload.tipo_mensaje === 'e2ee' && typeof window.descifrarMensajeE2EE === 'function') {
     try {
@@ -237,15 +317,36 @@ async function procesarMensajeEntrante(payload) {
       }
     } catch (e) { textoClaro = '❌ Paquete inaccesible.'; }
   } else { return; }
-  localStorage.setItem('last_msg_' + de, textoClaro);
+  localStorage.setItem('last_msg_' + de, '🔒 Mensaje');
   if (contactoActual === de) { appendMessageToUI(de, textoClaro, false, payload.id); } 
   else { mensajesNoLeidos[de] = (mensajesNoLeidos[de] || 0) + 1; actualizarBadgeChats(); }
+  if (typeof window.dispararNotificacionVisual === 'function') {
+    var textoNotif = (prefsNotificaciones && prefsNotificaciones.mostrarContenido === false) ? 'Nuevo mensaje' : textoClaro;
+    window.dispararNotificacionVisual(de, textoNotif);
+  }
   renderizarListaChats();
+}
+
+async function purgarMensajesExpirados(contactoPin) {
+  if (!prefs.autoEliminarDias || !miPIN || !contactoPin) return;
+  if (typeof clienteSupabase === 'undefined' || !clienteSupabase) return;
+  try {
+    var cutoff = new Date(Date.now() - (prefs.autoEliminarDias * 24 * 60 * 60 * 1000)).toISOString();
+    await clienteSupabase
+      .from('mensajes')
+      .delete()
+      .lt('enviado_en', cutoff)
+      .or('and(pin_remitente.eq.' + miPIN + ',pin_destinatario.eq.' + contactoPin + '),and(pin_remitente.eq.' + contactoPin + ',pin_destinatario.eq.' + miPIN + ')');
+  } catch (e) {
+    console.warn('No se pudo purgar mensajes expirados:', e);
+  }
 }
 
 async function cargarHistorial(contactoPin) {
   if (typeof SupabaseMensajes === 'undefined') return;
+  if (!miPIN || !contactoPin) return;
   try {
+    await purgarMensajesExpirados(contactoPin);
     var mensajes = await SupabaseMensajes.descargarHistorial(miPIN, contactoPin);
     var zona = document.getElementById('zonaMensajes'); if (zona) zona.innerHTML = '';
     for (var i = 0; i < mensajes.length; i++) {
@@ -268,12 +369,18 @@ async function cargarHistorial(contactoPin) {
 function generarPIN() {
   if (miPIN) return miPIN;
   var localPin = localStorage.getItem('kerix_mi_pin');
-  if (localPin) { miPIN = localPin; } else {
-    var caracteres = '0123456789ABCDEF', resultado = ''; var randomBytes = crypto.getRandomValues(new Uint8Array(8));
+  if (localPin) {
+    miPIN = localPin;
+  } else {
+    var caracteres = '0123456789ABCDEF', resultado = '';
+    var fuenteCrypto = (window.crypto || crypto);
+    var randomBytes = fuenteCrypto.getRandomValues(new Uint8Array(8));
     for (var i = 0; i < 8; i++) { resultado += caracteres[randomBytes[i] % 16]; }
-    miPIN = resultado; localStorage.setItem('kerix_mi_pin', miPIN);
+    miPIN = resultado;
+    localStorage.setItem('kerix_mi_pin', miPIN);
   }
-  var elPin = document.getElementById('menuMiPin'); if (elPin) elPin.innerText = miPIN; return miPIN;
+  var elPin = document.getElementById('menuMiPin'); if (elPin) elPin.innerText = miPIN;
+  return miPIN;
 }
 
 function abrirMenu() { var m = document.getElementById('menuLateral'), o = document.getElementById('menuOverlay'); if (m) m.classList.add('active', 'open'); if (o) o.classList.add('active', 'open'); }
@@ -281,10 +388,225 @@ function cerrarMenu() { var m = document.getElementById('menuLateral'), o = docu
 function actualizarBadgeChats() { var b = document.getElementById('badgeTotalChats'), c = Object.keys(mensajesNoLeidos).reduce(function(acc, k){ return acc + (mensajesNoLeidos[k] || 0); }, 0); if (b) { b.style.display = c > 0 ? 'inline-block' : 'none'; b.innerText = String(c); } }
 async function copiarPIN() { try { await navigator.clipboard.writeText(miPIN); await customAlert('✅ PIN copiado al portapapeles.'); } catch (e) { await customAlert('No se pudo copiar.'); } }
 
-window.addEventListener('DOMContentLoaded', async function() {
-  generarPIN(); cambiarTab('chats'); if (typeof window.inicializarSupabase === 'function') window.inicializarSupabase();
-  await asegurarLlavesYRegistro(); if (typeof window.conectarCanalRealtime === 'function') window.conectarCanalRealtime();
+// Auto-bloqueo al pasar a segundo plano (protege en dispositivos compartidos/incautados)
+document.addEventListener('visibilitychange', function() {
+  if (document.hidden && miPIN && localStorage.getItem('kerix_mi_pin')) {
+    // Limpiar vista sensible y mostrar bloqueo.
+    var zona = document.getElementById('zonaMensajes');
+    if (zona) zona.innerHTML = '';
+    mostrarPantallaBloqueo();
+  }
 });
+
+window.addEventListener('DOMContentLoaded', async function() {
+  var pinGuardado = localStorage.getItem('kerix_mi_pin');
+  if (pinGuardado) {
+    // Cargar identidad pero mantener la pantalla de bloqueo activa.
+    miPIN = pinGuardado;
+    var elPin = document.getElementById('menuMiPin');
+    if (elPin) elPin.innerText = miPIN;
+    mostrarPantallaBloqueo();
+  } else {
+    generarPIN();
+  }
+  cambiarTab('chats');
+  inicializarPreferencias();
+  if (typeof window.inicializarSupabase === 'function') window.inicializarSupabase();
+  if (miPIN) {
+    await asegurarLlavesYRegistro();
+    if (typeof window.conectarCanalRealtime === 'function') window.conectarCanalRealtime();
+  }
+  if (typeof window.verificarSeguridadEntorno === 'function') window.verificarSeguridadEntorno();
+});
+
+// ============================================
+// UTILIDADES DE SEGURIDAD / PIN DE ACCESO
+// ============================================
+function esPINValidoFormato(pin) {
+  return typeof pin === 'string' && /^[0-9A-F]{8}$/.test(pin.trim().toUpperCase());
+}
+function validarPIN(pin) { return esPINValidoFormato(pin); }
+function esPINBloqueado(pin) { return localStorage.getItem('pin_bloqueado_' + pin) === '1'; }
+function bloquearPIN(pin) { localStorage.setItem('pin_bloqueado_' + pin, '1'); }
+function desbloquearPIN(pin) { localStorage.removeItem('pin_bloqueado_' + pin); }
+
+function mostrarPantallaBloqueo() {
+  var lock = document.getElementById('pantallaBloqueo');
+  if (lock) lock.style.display = 'flex';
+}
+function ocultarPantallaBloqueo() {
+  var lock = document.getElementById('pantallaBloqueo');
+  if (lock) lock.style.display = 'none';
+}
+
+function desbloquearApp() {
+  var input = document.getElementById('pinAccesoInput');
+  var pin = input ? input.value.trim().toUpperCase() : '';
+  var almacenado = localStorage.getItem('kerix_mi_pin');
+  var err = document.getElementById('errorPIN');
+  if (!validarPIN(pin) || pin !== (almacenado || '')) {
+    if (err) { err.style.display = 'block'; err.innerText = '❌ PIN de acceso incorrecto'; }
+    return false;
+  }
+  if (err) err.style.display = 'none';
+  if (input) input.value = '';
+  ocultarPantallaBloqueo();
+  if (!miPIN) generarPIN();
+  cambiarTab('chats');
+  // Recargar conversación activa si existía (la vista se limpia al bloquear).
+  if (contactoActual) cargarHistorial(contactoActual);
+  return true;
+}
+
+async function recuperarPIN() {
+  var nuevo = await customPrompt('🔑 Nuevo PIN', 'Ingresa tu nuevo PIN de acceso (8 caracteres hexadecimales):', '', 'text');
+  if (nuevo === null) return;
+  if (!validarPIN(nuevo)) { await customAlert('❌ El PIN debe tener 8 caracteres hexadecimales.'); return; }
+  var pin = nuevo.trim().toUpperCase();
+  var conf = await customConfirm('⚠️ Restablecer el PIN crea una nueva identidad local. Los mensajes antiguos no podrán descifrarse. ¿Continuar?');
+  if (!conf) return;
+  localStorage.setItem('kerix_mi_pin', pin);
+  miPIN = pin;
+  var el = document.getElementById('menuMiPin'); if (el) el.innerText = miPIN;
+  // Generar/registrar llaves para la nueva identidad.
+  await asegurarLlavesYRegistro();
+  if (typeof window.conectarCanalRealtime === 'function') window.conectarCanalRealtime();
+  if (typeof window.verificarSeguridadEntorno === 'function') window.verificarSeguridadEntorno();
+  await customAlert('✅ PIN restablecido exitosamente.');
+}
+
+function configurarNuevoPIN() {
+  recuperarPIN();
+}
+
+async function cambiarPIN() {
+  if (!miPIN) { await customAlert('❌ No hay PIN de acceso configurado.'); return; }
+  var actual = await customPrompt('🔐 Cambiar PIN', 'Ingresa tu PIN actual:', '', 'password');
+  if (actual === null) return;
+  if (!validarPIN(actual) || actual.trim().toUpperCase() !== miPIN) { await customAlert('❌ PIN actual incorrecto.'); return; }
+  var nuevo = await customPrompt('🔐 Nuevo PIN', 'Ingresa tu nuevo PIN (8 caracteres hexadecimales):', '', 'text');
+  if (nuevo === null) return;
+  if (!validarPIN(nuevo)) { await customAlert('❌ El PIN debe tener 8 caracteres hexadecimales.'); return; }
+  var confirmar = await customPrompt('🔐 Confirmar PIN', 'Confirma tu nuevo PIN:', '', 'password');
+  if (confirmar === null || !validarPIN(confirmar) || confirmar !== nuevo) { await customAlert('❌ Los PINs no coinciden.'); return; }
+
+  var pinNuevo = nuevo.trim().toUpperCase();
+  if (pinNuevo === miPIN) { await customAlert('El nuevo PIN es igual al actual.'); return; }
+
+  var conf = await customConfirm('⚠️ Cambiar el PIN cambia tu identidad. Los mensajes anteriores quedarán asociados al PIN anterior. ¿Continuar?');
+  if (!conf) return;
+
+  // Migrar llaves locales al nuevo PIN para conservar la capacidad de descifrado local.
+  var priv = localStorage.getItem('clave_privada_' + miPIN);
+  var pub = localStorage.getItem('clave_pub_propia_' + miPIN);
+  if (priv) localStorage.setItem('clave_privada_' + pinNuevo, priv);
+  if (pub) localStorage.setItem('clave_pub_propia_' + pinNuevo, pub);
+
+  miPIN = pinNuevo;
+  localStorage.setItem('kerix_mi_pin', miPIN);
+  var el = document.getElementById('menuMiPin'); if (el) el.innerText = miPIN;
+
+  // Re-registrar clave pública bajo el nuevo PIN.
+  if (typeof clienteSupabase !== 'undefined' && clienteSupabase && pub) {
+    try { await clienteSupabase.from('usuarios').upsert([{ pin: miPIN, clave_publica: pub }]); } catch (err) { console.error(err); }
+  }
+  if (typeof window.conectarCanalRealtime === 'function') window.conectarCanalRealtime();
+  await customAlert('✅ Tu PIN ha sido modificado correctamente.');
+}
+
+async function resetEmergenciaCompleto() { await ejecutarResetEmergencia(); }
+
+function toggleModoPrivado() {
+  var chk = document.getElementById('toggleModoPrivado');
+  if (!chk) return;
+  prefs.soloContactos = chk.checked;
+  localStorage.setItem('kerix_modo_privado', chk.checked ? '1' : '0');
+  renderizarListaChats(); renderizarContactos();
+}
+
+function inicializarPreferencias() {
+  try {
+    var raw = localStorage.getItem('kerix_prefs');
+    if (raw) {
+      var p = JSON.parse(raw);
+      prefs.autoEliminarDias = p.autoEliminarDias || p.autoEliminarMin || 0;
+      prefs.rotacionClavesDias = p.rotacionClavesDias || 0;
+      prefs.forwardSecrecy = !!p.forwardSecrecy;
+      prefs.soloContactos = !!p.soloContactos;
+    }
+  } catch (e) { /* preferencias corruptas: se ignoran */ }
+  var selAuto = document.getElementById('prefAutoDestruccion');
+  if (selAuto) {
+    selAuto.value = String(prefs.autoEliminarDias || 0);
+    selAuto.addEventListener('change', function() {
+      prefs.autoEliminarDias = parseInt(selAuto.value, 10) || 0;
+      localStorage.setItem('kerix_prefs', JSON.stringify(prefs));
+    });
+  }
+  var selRot = document.getElementById('prefRotacionClaves');
+  if (selRot) {
+    selRot.value = String(prefs.rotacionClavesDias);
+    selRot.addEventListener('change', function() {
+      prefs.rotacionClavesDias = parseInt(selRot.value, 10) || 0;
+      localStorage.setItem('kerix_prefs', JSON.stringify(prefs));
+    });
+  }
+  var chkPriv = document.getElementById('toggleModoPrivado');
+  if (chkPriv) { chkPriv.checked = !!prefs.soloContactos; chkPriv.addEventListener('change', toggleModoPrivado); }
+}
+
+// ============================================
+// MODAL DE OPCIONES DEL CHAT
+// ============================================
+function abrirOpcionesChat() {
+  var modal = document.getElementById('modalOpcionesChat');
+  if (modal) modal.classList.add('active');
+}
+function cerrarModalOpcionesChat() {
+  var modal = document.getElementById('modalOpcionesChat');
+  if (modal) modal.classList.remove('active');
+}
+
+async function editarAliasContacto() {
+  if (!contactoActual) { await customAlert('Selecciona un contacto primero.'); return; }
+  var actual = obtenerNombreContacto(contactoActual);
+  var nuevo = await customPrompt('👤 Identificación', 'Cambia el alias para (' + contactoActual + '):', actual);
+  if (nuevo !== null && nuevo.trim()) { guardarContactoLocal(contactoActual, nuevo.trim()); renderizarListaChats(); renderizarContactos(); }
+}
+
+function bloquearContactoActual() {
+  if (!contactoActual) return;
+  bloquearPIN(contactoActual);
+  if (typeof window.customAlert === 'function') window.customAlert('🚫 PIN bloqueado: ' + contactoActual);
+  renderizarListaChats(); renderizarContactos();
+}
+function desbloquearContactoActual() {
+  if (!contactoActual) return;
+  desbloquearPIN(contactoActual);
+  if (typeof window.customAlert === 'function') window.customAlert('✅ PIN desbloqueado: ' + contactoActual);
+  renderizarListaChats(); renderizarContactos();
+}
+
+async function eliminarContactoActual() {
+  if (!contactoActual) return;
+  var conf = await customConfirm('¿Eliminar al contacto ' + contactoActual + '?');
+  if (!conf) return;
+  localStorage.removeItem('contacto_' + contactoActual);
+  localStorage.removeItem('last_msg_' + contactoActual);
+  localStorage.removeItem('clave_pub_' + contactoActual);
+  localStorage.removeItem('pin_bloqueado_' + contactoActual);
+  delete mensajesNoLeidos[contactoActual];
+  renderizarListaChats(); renderizarContactos();
+  cerrarChat();
+  await customAlert('✅ Contacto eliminado.');
+}
+
+async function mostrarArchivoAdjunto(files) {
+  if (!files || !files.length) return;
+  await customAlert('📎 Archivo listo para enviar: ' + files[0].name, '📎');
+  var input = document.getElementById('archivoInput');
+  if (input) input.value = '';
+}
 
 // Exposición Global Completa
 window.abrirMenu = abrirMenu; window.cerrarMenu = cerrarMenu; window.cambiarTab = cambiarTab; window.abrirChat = abrirChat; window.cerrarChat = cerrarChat;
@@ -292,3 +614,8 @@ window.mostrarModalAgregar = mostrarModalAgregar; window.cerrarModalAgregar = ce
 window.enviarMensaje = enviarMensaje; window.customAlert = customAlert; window.customConfirm = customConfirm; window.customPrompt = customPrompt;
 window.generarPIN = generarPIN; window.copiarPIN = copiarPIN; window.exportarConfiguracion = exportarConfiguracion; window.limpiarChatActual = limpiarChatActual;
 window.ejecutarResetEmergencia = ejecutarResetEmergencia; window.renderizarListaChats = renderizarListaChats; window.renderizarContactos = renderizarContactos; window.procesarMensajeEntrante = procesarMensajeEntrante;
+window.validarPIN = validarPIN; window.desbloquearApp = desbloquearApp; window.recuperarPIN = recuperarPIN; window.configurarNuevoPIN = configurarNuevoPIN;
+window.cambiarPIN = cambiarPIN; window.resetEmergenciaCompleto = resetEmergenciaCompleto; window.toggleModoPrivado = toggleModoPrivado;
+window.abrirOpcionesChat = abrirOpcionesChat; window.cerrarModalOpcionesChat = cerrarModalOpcionesChat; window.editarAliasContacto = editarAliasContacto;
+window.bloquearContactoActual = bloquearContactoActual; window.desbloquearContactoActual = desbloquearContactoActual; window.eliminarContactoActual = eliminarContactoActual;
+window.mostrarArchivoAdjunto = mostrarArchivoAdjunto; window.esPINBloqueado = esPINBloqueado; window.mostrarPantallaBloqueo = mostrarPantallaBloqueo; window.ocultarPantallaBloqueo = ocultarPantallaBloqueo;
