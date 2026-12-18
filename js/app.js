@@ -405,9 +405,10 @@ window.addEventListener('DOMContentLoaded', async function() {
     miPIN = pinGuardado;
     var elPin = document.getElementById('menuMiPin');
     if (elPin) elPin.innerText = miPIN;
-    mostrarPantallaBloqueo();
+    mostrarPantallaBloqueo(false);
   } else {
-    generarPIN();
+    // Primera vez / después de reset: obligar a crear PIN (no generar uno oculto).
+    mostrarPantallaBloqueo(true);
   }
   cambiarTab('chats');
   inicializarPreferencias();
@@ -430,9 +431,27 @@ function esPINBloqueado(pin) { return localStorage.getItem('pin_bloqueado_' + pi
 function bloquearPIN(pin) { localStorage.setItem('pin_bloqueado_' + pin, '1'); }
 function desbloquearPIN(pin) { localStorage.removeItem('pin_bloqueado_' + pin); }
 
-function mostrarPantallaBloqueo() {
+function mostrarPantallaBloqueo(modoSetup) {
   var lock = document.getElementById('pantallaBloqueo');
   if (lock) lock.style.display = 'flex';
+  var btnDesbloquear = document.getElementById('btnDesbloquear');
+  var btnConfig = document.getElementById('btnConfigPIN');
+  var btnRec = document.getElementById('btnRecuperar');
+  var input = document.getElementById('pinAccesoInput');
+  var subt = document.querySelector('.bloqueo-subtitulo');
+  if (modoSetup) {
+    if (btnDesbloquear) btnDesbloquear.style.display = 'none';
+    if (btnConfig) btnConfig.style.display = 'block';
+    if (btnRec) btnRec.style.display = 'none';
+    if (input) { input.style.display = 'none'; input.value = ''; }
+    if (subt) subt.innerText = 'Crea tu PIN de seguridad (8 caracteres hexadecimales) para proteger este dispositivo.';
+  } else {
+    if (btnDesbloquear) btnDesbloquear.style.display = '';
+    if (btnConfig) btnConfig.style.display = 'none';
+    if (btnRec) btnRec.style.display = '';
+    if (input) { input.style.display = ''; }
+    if (subt) subt.innerText = 'Introduce tu PIN de seguridad para acceder al entorno seguro';
+  }
 }
 function ocultarPantallaBloqueo() {
   var lock = document.getElementById('pantallaBloqueo');
@@ -459,12 +478,16 @@ function desbloquearApp() {
 }
 
 async function recuperarPIN() {
-  var nuevo = await customPrompt('🔑 Nuevo PIN', 'Ingresa tu nuevo PIN de acceso (8 caracteres hexadecimales):', '', 'text');
+  var esNuevo = !localStorage.getItem('kerix_mi_pin');
+  var titulo = esNuevo ? '🔑 Crear PIN' : '🔑 Nuevo PIN';
+  var nuevo = await customPrompt(titulo, 'Ingresa tu PIN de acceso (8 caracteres hexadecimales, 0-9 y A-F):', '', 'text');
   if (nuevo === null) return;
-  if (!validarPIN(nuevo)) { await customAlert('❌ El PIN debe tener 8 caracteres hexadecimales.'); return; }
+  if (!validarPIN(nuevo)) { await customAlert('❌ El PIN debe tener 8 caracteres hexadecimales (0-9 y A-F).'); return; }
   var pin = nuevo.trim().toUpperCase();
-  var conf = await customConfirm('⚠️ Restablecer el PIN crea una nueva identidad local. Los mensajes antiguos no podrán descifrarse. ¿Continuar?');
-  if (!conf) return;
+  if (!esNuevo) {
+    var conf = await customConfirm('⚠️ Restablecer el PIN crea una nueva identidad local. Los mensajes antiguos no podrán descifrarse. ¿Continuar?');
+    if (!conf) return;
+  }
   localStorage.setItem('kerix_mi_pin', pin);
   miPIN = pin;
   var el = document.getElementById('menuMiPin'); if (el) el.innerText = miPIN;
