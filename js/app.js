@@ -472,7 +472,13 @@ async function recuperarPIN() {
   await asegurarLlavesYRegistro();
   if (typeof window.conectarCanalRealtime === 'function') window.conectarCanalRealtime();
   if (typeof window.verificarSeguridadEntorno === 'function') window.verificarSeguridadEntorno();
-  await customAlert('✅ PIN restablecido exitosamente.');
+  var err = document.getElementById('errorPIN');
+  if (err) err.style.display = 'none';
+  var input = document.getElementById('pinAccesoInput');
+  if (input) input.value = '';
+  ocultarPantallaBloqueo();
+  cambiarTab('chats');
+  await customAlert('✅ PIN restablecido. Tu nuevo PIN es: ' + pin, '🔑');
 }
 
 function configurarNuevoPIN() {
