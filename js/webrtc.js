@@ -8,13 +8,28 @@ var peerConnection = null;
 var llamanteActualPin = null;
 var pinRemotoLlamada = null;
 var llamadaConVideo = false;
+var pendingIceCandidates = [];
 
-var rtcConfig = {
-  iceServers: [
+function obtenerIceServers() {
+  var stun = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' }
-  ]
-};
+  ];
+  // Configuración opcional (sin credenciales hardcodeadas):
+  // window.KERIX_RTC_CONFIG = { iceServers: [ { urls:'stun:...', }, { urls:'turn:...', username:'...', credential:'...' } ] }
+  // o window.KERIX_TURN = { urls: 'turn:turn.example.com:3478', username: 'user', credential: 'pass' }
+  try {
+    var cfg = window.KERIX_RTC_CONFIG;
+    if (cfg && Array.isArray(cfg.iceServers) && cfg.iceServers.length) return cfg.iceServers;
+    var turn = window.KERIX_TURN;
+    if (turn && turn.urls) return stun.concat([turn]);
+  } catch (e) { /* usar STUN por defecto */ }
+  return stun;
+}
+
+function crearPeerConnection() {
+  return new RTCPeerConnection({ iceServers: obtenerIceServers() });
+}
 
 // Contador de duración de la llamada activa
 var timerLlamada = null;
@@ -44,6 +59,19 @@ function enviarPorCanal(pinDestinatario, tipoEvento, payload) {
   var send = function() { try { canal.send({ type: 'broadcast', event: tipoEvento, payload: payload }); } catch(e) { console.warn(e); } };
   if (typeof canalesSuscritos !== 'undefined' && canalesSuscritos[pinDestinatario]) send();
   else if (typeof suscribirCanalRealtime === 'function') suscribirCanalRealtime(pinDestinatario).then(send).catch(function(){});
+}
+
+async function drenarIcePendientes() {
+  if (!peerConnection || !peerConnection.remoteDescription) return;
+  var cola = pendingIceCandidates.slice();
+  pendingIceCandidates = [];
+  for (var i = 0; i < cola.length; i++) {
+    try {
+      await peerConnection.addIceCandidate(new RTCIceCandidate(cola[i]));
+    } catch (e) {
+      console.warn('ICE candidate pendiente ignorado:', e);
+    }
+  }
 }
 
 function _configurarPeerConnection(pc, pinRemoto) {
@@ -103,6 +131,7 @@ async function iniciarLlamadaWebRTC(pinDestinatario, conVideo) {
     llamadaConVideo = !!conVideo;
     pinRemotoLlamada = pinDestinatario;
     llamanteActualPin = pinDestinatario;
+    pendingIceCandidates = [];
 
     var panelLlamada = document.getElementById('pantallaLlamada');
     if (panelLlamada) panelLlamada.style.display = 'flex';
@@ -124,7 +153,7 @@ async function iniciarLlamadaWebRTC(pinDestinatario, conVideo) {
       videoLocal.style.display = conVideo ? 'block' : 'none';
     }
 
-    peerConnection = new RTCPeerConnection(rtcConfig);
+    peerConnection = crearPeerConnection();
     _configurarPeerConnection(peerConnection, pinDestinatario);
 
     localStream.getTracks().forEach(function(track) {
@@ -148,9 +177,17 @@ async function iniciarLlamadaWebRTC(pinDestinatario, conVideo) {
 // ============================================
 async function procesarOfertaLlamada(payload) {
   if (!payload || !payload.de || !payload.sdp) return;
+
+  // Llamada ocupada: no sobrescribir la llamada en curso.
+  if (peerConnection || pinRemotoLlamada) {
+    enviarPorCanal(payload.de, 'llamada-fin', { de: miPIN, para: payload.de, motivo: 'ocupado' });
+    return;
+  }
+
   llamanteActualPin = payload.de;
   pinRemotoLlamada = payload.de;
   llamadaConVideo = !!payload.video;
+  pendingIceCandidates = [];
 
   var modal = document.getElementById('modalLlamadaEntrante');
   var txtNombre = document.getElementById('llamadaEntranteNombre');
@@ -171,9 +208,10 @@ async function procesarOfertaLlamada(payload) {
     modal.classList.add('active');
   }
 
-  peerConnection = new RTCPeerConnection(rtcConfig);
+  peerConnection = crearPeerConnection();
   _configurarPeerConnection(peerConnection, payload.de);
   await peerConnection.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+  await drenarIcePendientes();
 }
 
 async function aceptarLlamadaEntrante() {
@@ -229,21 +267,25 @@ async function procesarRespuestaLlamada(payload) {
   if (peerConnection) {
     try {
       await peerConnection.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+      await drenarIcePendientes();
     } catch (e) { console.warn('Error al aplicar respuesta WebRTC:', e); }
   }
 }
 
 async function procesarIceCandidate(payload) {
-  if (!payload) return;
-  if (peerConnection && payload.candidate) {
-    try {
-      await peerConnection.addIceCandidate(new RTCIceCandidate(payload.candidate));
-    } catch (e) { console.warn('ICE candidate ignorado:', e); }
+  if (!payload || !payload.candidate) return;
+  if (!peerConnection || !peerConnection.remoteDescription) {
+    // Carrera ICE: llega antes que la descripción remota; encolar.
+    pendingIceCandidates.push(payload.candidate);
+    return;
   }
+  try {
+    await peerConnection.addIceCandidate(new RTCIceCandidate(payload.candidate));
+  } catch (e) { console.warn('ICE candidate ignorado:', e); }
 }
 
 function procesarFinLlamada(payload) {
-  // El otro lado colgó / rechazó
+  // El otro lado colgó / rechazó / ocupado
   colgarLlamada(false);
 }
 
@@ -272,6 +314,7 @@ function colgarLlamada(notificarRemoto) {
   if (audioRemoto) { audioRemoto.srcObject = null; }
 
   detenerContadorLlamada();
+  pendingIceCandidates = [];
 
   var modal = document.getElementById('modalLlamadaEntrante');
   if (modal) modal.classList.remove('active');

@@ -152,7 +152,7 @@ function renderizarContactos() {
       var div = document.createElement('div'); div.className = 'chat-item'; div.style.position = 'relative'; div.style.display = 'flex'; div.style.alignItems = 'center';
       div.innerHTML = '<div class="chat-avatar" style="background:#075e54; flex-shrink: 0;">' + inicialC + '</div><div class="chat-info" style="flex-grow: 1; margin-left: 10px; padding-right: 80px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;"><div class="chat-nombre" style="font-weight: bold;">' + aliasSeguroC + '</div><div class="chat-ultimo" style="font-family: monospace; color:#8696a0; font-size: 12px;">PIN: ' + pinSeguroC + '</div></div><div style="position: absolute; right: 12px; display: flex; gap: 10px; align-items: center; justify-content: center;"><button style="background:none; border:none; color:#00a884; font-size:16px; cursor:pointer; padding: 4px;" id="edit_'+pinSeguroC+'">✏️</button><button style="background:none; border:none; color:#ef4444; font-size:18px; cursor:pointer; padding: 4px;" id="del_'+pinSeguroC+'">✕</button></div>';
       div.querySelector('#edit_' + obj.pin).addEventListener('click', (function(p, currentAlias) { return async function(e) { e.stopPropagation(); var nuevoAlias = await customPrompt('👤 Identificación', 'Cambia el alias para (' + p + '):', currentAlias); if (nuevoAlias !== null) { guardarContactoLocal(p, nuevoAlias.trim()); renderizarContactos(); renderizarListaChats(); } }; })(obj.pin, obj.alias || ""));
-      div.querySelector('#del_' + obj.pin).addEventListener('click', (function(p) { return async function(e) { e.stopPropagation(); var conf = await customConfirm('¿Eliminar al contacto ' + p + '?'); if (conf) { localStorage.removeItem('contacto_' + p); localStorage.removeItem('last_msg_' + p); localStorage.removeItem('clave_pub_' + p); renderizarContactos(); renderizarListaChats(); } }; })(obj.pin));
+      div.querySelector('#del_' + obj.pin).addEventListener('click', (function(p) { return async function(e) { e.stopPropagation(); var conf = await customConfirm('¿Eliminar al contacto ' + p + '?'); if (conf) { localStorage.removeItem('contacto_' + p); localStorage.removeItem('last_msg_' + p); localStorage.removeItem('clave_pub_' + p); localStorage.removeItem('clave_pub_fp_' + p); renderizarContactos(); renderizarListaChats(); } }; })(obj.pin));
       div.addEventListener('click', (function(p) { return function() { abrirChat(p); }; })(obj.pin)); cont.appendChild(div);
     } catch (e) { continue; }
   }
@@ -160,6 +160,50 @@ function renderizarContactos() {
 
 function obtenerNombreContacto(pin) { var data = localStorage.getItem('contacto_' + pin); if (!data) return pin; try { return JSON.parse(data).alias || pin; } catch (e) { return pin; } }
 function guardarContactoLocal(pin, alias) { localStorage.setItem('contacto_' + pin, JSON.stringify({ pin: pin, alias: alias || '' })); }
+
+async function huellaClavePublica(pem) {
+  try {
+    var norm = String(pem || '').replace(/\r\n/g, '\n').trim();
+    var data = new TextEncoder().encode(norm);
+    var hash = await crypto.subtle.digest('SHA-256', data);
+    var hex = Array.from(new Uint8Array(hash)).map(function(b){ return b.toString(16).padStart(2,'0'); }).join('');
+    return hex.slice(0, 16);
+  } catch (e) {
+    return '';
+  }
+}
+
+async function guardarClavePublicaContacto(pin, pemNueva, opciones) {
+  opciones = opciones || {};
+  var pinNorm = String(pin || '').trim().toUpperCase();
+  var pem = String(pemNueva || '').trim();
+  if (!pinNorm || !pem) return { ok: false, changed: false, first: false };
+  var actual = (localStorage.getItem('clave_pub_' + pinNorm) || '').trim();
+  if (!actual) {
+    localStorage.setItem('clave_pub_' + pinNorm, pem);
+    localStorage.setItem('clave_pub_fp_' + pinNorm, await huellaClavePublica(pem));
+    return { ok: true, changed: true, first: true };
+  }
+  if (actual === pem) {
+    if (!localStorage.getItem('clave_pub_fp_' + pinNorm)) {
+      localStorage.setItem('clave_pub_fp_' + pinNorm, await huellaClavePublica(pem));
+    }
+    return { ok: true, changed: false, first: false };
+  }
+  // Cambio de clave: posible rotación legítima o MITM. No sobrescribir en silencio.
+  var fpVieja = localStorage.getItem('clave_pub_fp_' + pinNorm) || await huellaClavePublica(actual);
+  var fpNueva = await huellaClavePublica(pem);
+  var permitir = !!opciones.forzar;
+  if (!permitir && typeof customConfirm === 'function') {
+    permitir = await customConfirm('⚠️ La clave pública de ' + pinNorm + ' cambió.\nHuella anterior: ' + fpVieja + '\nHuella nueva: ' + fpNueva + '\n\nEsto puede ser rotación legítima o un intento de suplantación (MITM). ¿Confiar en la nueva clave?');
+  }
+  if (permitir) {
+    localStorage.setItem('clave_pub_' + pinNorm, pem);
+    localStorage.setItem('clave_pub_fp_' + pinNorm, fpNueva);
+    return { ok: true, changed: true, first: false };
+  }
+  return { ok: false, changed: false, first: false, rechazado: true };
+}
 
 async function agregarContacto() {
   var inputPin = document.getElementById('nuevoContactoPin'); if (!inputPin) return; var pin = inputPin.value.trim().toUpperCase();
@@ -170,31 +214,58 @@ async function agregarContacto() {
   var alias = await customPrompt('👤 Nueva Identificación', 'Asigna un nombre o alias:', ''); if (alias === null) return;
   guardarContactoLocal(pin, alias.trim());
   if (typeof SupabaseUsuarios !== 'undefined') {
-    try { var u = await SupabaseUsuarios.obtenerUsuario(pin); if (u && u.clave_publica) localStorage.setItem('clave_pub_' + pin, u.clave_publica); } catch (e) { console.error(e); }
+    try { var u = await SupabaseUsuarios.obtenerUsuario(pin); if (u && u.clave_publica) await guardarClavePublicaContacto(pin, u.clave_publica); } catch (e) { console.error(e); }
   }
   renderizarListaChats(); renderizarContactos(); inputPin.value = ''; cerrarModalAgregar();
 }
 
 async function asegurarLlavesYRegistro() {
   if (!miPIN) return;
-  var priv = localStorage.getItem("clave_privada_" + miPIN); var pub = localStorage.getItem("clave_pub_propia_" + miPIN);
+  var pub = localStorage.getItem('clave_pub_propia_' + miPIN);
   var keyChanged = false;
-  if (!priv || !pub) {
+  var tienePriv = !!localStorage.getItem('clave_privada_' + miPIN);
+  if (!tienePriv && window.indexedDB && typeof window.obtenerClavePrivadaActual === 'function') {
+    try { await window.obtenerClavePrivadaActual(miPIN); tienePriv = true; } catch (e) { tienePriv = false; }
+  }
+
+  if (!tienePriv || !pub) {
     try {
-      var kp = await window.crypto.subtle.generateKey({ name: "RSA-OAEP", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["encrypt", "decrypt"]);
-      var exportedPub = await window.crypto.subtle.exportKey("spki", kp.publicKey), exportedPriv = await window.crypto.subtle.exportKey("pkcs8", kp.privateKey);
-      function bufToPem(buf, isPriv) { var b64 = btoa(String.fromCharCode.apply(null, new Uint8Array(buf))); return (isPriv ? "-----BEGIN PRIVATE KEY-----\n" : "-----BEGIN PUBLIC KEY-----\n") + b64 + (isPriv ? "\n-----END PRIVATE KEY-----" : "\n-----END PUBLIC KEY-----"); }
-      pub = bufToPem(exportedPub, false); localStorage.setItem("clave_privada_" + miPIN, bufToPem(exportedPriv, true)); localStorage.setItem("clave_pub_propia_" + miPIN, pub);
+      var kp = await window.crypto.subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['encrypt', 'decrypt']);
+      var exportedPub = await window.crypto.subtle.exportKey('spki', kp.publicKey);
+      var exportedPriv = await window.crypto.subtle.exportKey('pkcs8', kp.privateKey);
+      function bufToPem(buf, isPriv) { var b64 = btoa(String.fromCharCode.apply(null, new Uint8Array(buf))); return (isPriv ? '-----BEGIN PRIVATE KEY-----\n' : '-----BEGIN PUBLIC KEY-----\n') + b64 + (isPriv ? '\n-----END PRIVATE KEY-----' : '\n-----END PUBLIC KEY-----'); }
+      pub = bufToPem(exportedPub, false);
+      localStorage.setItem('clave_pub_propia_' + miPIN, pub);
+      var pemPriv = bufToPem(exportedPriv, true);
+      if (typeof window.guardarClavePrivadaSegura === 'function') {
+        await window.guardarClavePrivadaSegura(miPIN, kp.privateKey, pemPriv);
+      } else {
+        localStorage.setItem('clave_privada_' + miPIN, pemPriv);
+      }
       keyChanged = true;
     } catch(err) { console.error(err); return; }
+  } else {
+    // Migración legacy: si la privada sigue en localStorage, moverla a IndexedDB.
+    if (typeof window.obtenerClavePrivadaActual === 'function') {
+      try { await window.obtenerClavePrivadaActual(miPIN); } catch (e) { /* fallback legacy */ }
+    }
   }
+
   if (typeof clienteSupabase !== 'undefined' && clienteSupabase) {
     var pubFlag = 'pubkey_published_' + miPIN;
     var lastPub = localStorage.getItem(pubFlag);
     if (keyChanged || lastPub !== pub) {
       try {
-        await clienteSupabase.from('usuarios').upsert([{ pin: miPIN, clave_publica: pub }]);
-        localStorage.setItem(pubFlag, pub);
+        // Insertar sin sobreescribir (evita depender de UPDATE y reduce riesgo de secuestro de clave pública).
+        var r = await clienteSupabase.from('usuarios').upsert(
+          [{ pin: miPIN, clave_publica: pub }],
+          { onConflict: 'pin', ignoreDuplicates: true }
+        );
+        if (!r.error) {
+          localStorage.setItem(pubFlag, pub);
+        } else {
+          console.error('No se pudo publicar clave pública:', r.error);
+        }
       } catch(err) { console.error(err); }
     }
   }
@@ -242,7 +313,16 @@ async function exportarConfiguracion() {
       var k = localStorage.key(i); if (!k) continue;
       // Exportar solo contactos y llaves propias. No exportar previews de mensajes (pueden contener texto sensible legado).
       if (k.startsWith('contacto_')) backupObj.contactos[k] = localStorage.getItem(k);
-      if (k === 'clave_privada_' + miPIN || k === 'clave_pub_propia_' + miPIN) backupObj.claves[k] = localStorage.getItem(k);
+      if (k === 'clave_pub_propia_' + miPIN) backupObj.claves[k] = localStorage.getItem(k);
+    }
+    // Clave privada: desde localStorage (legacy) o exportada desde IndexedDB.
+    if (miPIN) {
+      try {
+        var privPem = null;
+        if (typeof window.exportarClavePrivadaPEM === 'function') privPem = await window.exportarClavePrivadaPEM(miPIN);
+        else privPem = localStorage.getItem('clave_privada_' + miPIN);
+        if (privPem) backupObj.claves['clave_privada_' + miPIN] = privPem;
+      } catch (e) { console.warn('No se pudo exportar clave privada al backup:', e); }
     }
 
     var cifrado = await cifrarBackupConPassword(backupObj, password);
@@ -305,6 +385,8 @@ async function eliminarMensajeIndividual(idMensaje, elementoDom) {
 
 async function ejecutarResetEmergencia() {
   var conf = await customConfirm('⚠️ ATENCIÓN: Se destruirán tus llaves de forma irreversible. ¿Continuar?'); if (!conf) return;
+  try { if (typeof window.limpiarAlmacenClaves === 'function') await window.limpiarAlmacenClaves(); } catch (e) { /* ignore */ }
+  try { indexedDB.deleteDatabase('kerix-crypto'); } catch (e) { /* ignore */ }
   localStorage.clear(); location.reload();
 }
 
@@ -346,9 +428,6 @@ async function descargarArchivoCifrado(payload) {
   var soyRemitente = payload.pin_remitente === miPIN;
   var wrapped = soyRemitente ? meta.wrappedKeyEmisor : meta.wrappedKeyReceptor;
   if (!wrapped) throw new Error('Falta llave envuelta');
-  var miPriv = localStorage.getItem('clave_privada_' + miPIN);
-  if (!miPriv) throw new Error('Falta clave privada');
-
   // Descargar blob cifrado
   var dl = await clienteSupabase.storage.from('chat-files').download(meta.storagePath);
   if (dl.error) throw dl.error;
@@ -356,8 +435,15 @@ async function descargarArchivoCifrado(payload) {
 
   // Desenrollar AES
   function b64ToBuf(b64) { var bin = atob((b64||'').trim()); var bytes = new Uint8Array(bin.length); for (var i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i); return bytes.buffer; }
-  var pemContents = miPriv.replace(/-----BEGIN PRIVATE KEY-----/, '').replace(/-----END PRIVATE KEY-----/, '').replace(/[\r\n\s]+/g, '');
-  var privKey = await crypto.subtle.importKey('pkcs8', b64ToBuf(pemContents), { name: 'RSA-OAEP', hash: 'SHA-256' }, true, ['decrypt']);
+  var privKey = null;
+  if (typeof window.obtenerClavePrivadaActual === 'function') {
+    privKey = await window.obtenerClavePrivadaActual(miPIN);
+  } else {
+    var miPriv = localStorage.getItem('clave_privada_' + miPIN);
+    if (!miPriv) throw new Error('Falta clave privada');
+    var pemContents = miPriv.replace(/-----BEGIN PRIVATE KEY-----/, '').replace(/-----END PRIVATE KEY-----/, '').replace(/[\r\n\s]+/g, '');
+    privKey = await crypto.subtle.importKey('pkcs8', b64ToBuf(pemContents), { name: 'RSA-OAEP', hash: 'SHA-256' }, true, ['decrypt']);
+  }
   var rawAes = await crypto.subtle.decrypt({ name: 'RSA-OAEP' }, privKey, b64ToBuf(wrapped));
   var aesKey = await crypto.subtle.importKey('raw', rawAes, { name: 'AES-GCM', length: 256 }, true, ['decrypt']);
   var plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(b64ToBuf(meta.iv)) }, aesKey, encBuf);
@@ -388,8 +474,15 @@ async function enviarMensaje() {
   if (!miPIN) { await customAlert('❌ No hay identidad local activa.'); return; }
   if (!contactoActual) { await customAlert('Selecciona un contacto primero.'); return; }
   var clavePubContacto = localStorage.getItem('clave_pub_' + contactoActual), clavePubPropia = localStorage.getItem('clave_pub_propia_' + miPIN);
-  if (!clavePubContacto && typeof SupabaseUsuarios !== 'undefined') {
-    try { var u = await SupabaseUsuarios.obtenerUsuario(contactoActual); if (u && u.clave_publica) { clavePubContacto = u.clave_publica; localStorage.setItem('clave_pub_' + contactoActual, clavePubContacto); } } catch(err) { console.error(err); }
+  if (typeof SupabaseUsuarios !== 'undefined') {
+    try {
+      var u = await SupabaseUsuarios.obtenerUsuario(contactoActual);
+      if (u && u.clave_publica) {
+        var rKey = await guardarClavePublicaContacto(contactoActual, u.clave_publica);
+        if (rKey && rKey.ok === false && rKey.rechazado) { await customAlert('❌ Envío cancelado: la clave pública del contacto cambió y no fue aceptada.'); return; }
+        clavePubContacto = localStorage.getItem('clave_pub_' + contactoActual) || clavePubContacto;
+      }
+    } catch(err) { console.error(err); }
   }
   if (!clavePubContacto || !clavePubPropia || typeof window.cifrarMensajeE2EE !== 'function') {
     await customAlert('❌ Error de Seguridad: Faltan llaves criptográficas activas.', '🛡️'); return;
@@ -1032,7 +1125,7 @@ async function eliminarContactoActual() {
   if (!conf) return;
   localStorage.removeItem('contacto_' + contactoActual);
   localStorage.removeItem('last_msg_' + contactoActual);
-  localStorage.removeItem('clave_pub_' + contactoActual);
+  localStorage.removeItem('clave_pub_' + contactoActual); localStorage.removeItem('clave_pub_fp_' + contactoActual);
   localStorage.removeItem('pin_bloqueado_' + contactoActual);
   localStorage.removeItem(claveSyncCursor(contactoActual));
   delete mensajesNoLeidos[contactoActual];
@@ -1051,8 +1144,15 @@ async function enviarArchivoAdjunto(files) {
 
   var clavePubContacto = localStorage.getItem('clave_pub_' + contactoActual);
   var clavePubPropia = localStorage.getItem('clave_pub_propia_' + miPIN);
-  if (!clavePubContacto && typeof SupabaseUsuarios !== 'undefined') {
-    try { var u = await SupabaseUsuarios.obtenerUsuario(contactoActual); if (u && u.clave_publica) { clavePubContacto = u.clave_publica; localStorage.setItem('clave_pub_' + contactoActual, clavePubContacto); } } catch (e) { console.error(e); }
+  if (typeof SupabaseUsuarios !== 'undefined') {
+    try {
+      var u = await SupabaseUsuarios.obtenerUsuario(contactoActual);
+      if (u && u.clave_publica) {
+        var rKeyF = await guardarClavePublicaContacto(contactoActual, u.clave_publica);
+        if (rKeyF && rKeyF.ok === false && rKeyF.rechazado) { await customAlert('❌ Envío cancelado: la clave pública del contacto cambió y no fue aceptada.'); if (input) input.value = ''; return; }
+        clavePubContacto = localStorage.getItem('clave_pub_' + contactoActual) || clavePubContacto;
+      }
+    } catch (e) { console.error(e); }
   }
   if (!clavePubContacto || !clavePubPropia) { await customAlert('❌ Faltan llaves criptográficas para enviar el archivo.'); if (input) input.value = ''; return; }
   if (typeof clienteSupabase === 'undefined' || !clienteSupabase) { await customAlert('❌ Conexión no disponible.'); if (input) input.value = ''; return; }
