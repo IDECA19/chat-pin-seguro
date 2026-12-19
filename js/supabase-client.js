@@ -93,6 +93,13 @@ function conectarCanalRealtime() {
           window.procesarSolicitudContacto(response.payload);
         }
       }
+    })
+    .on('broadcast', { event: 'llamada-fin' }, function(response) {
+      if (response.payload && response.payload.para === pinActual()) {
+        if (typeof window.procesarFinLlamada === 'function') {
+          window.procesarFinLlamada(response.payload);
+        }
+      }
     });
 
   if (!canalesSuscritos[pinCanal]) {

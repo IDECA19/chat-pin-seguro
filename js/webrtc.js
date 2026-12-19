@@ -6,6 +6,7 @@
 var localStream = null;
 var peerConnection = null;
 var llamanteActualPin = null;
+var pinRemotoLlamada = null;
 var llamadaConVideo = false;
 
 var rtcConfig = {
@@ -30,13 +31,46 @@ function iniciarContadorLlamada() {
 }
 function detenerContadorLlamada() {
   if (timerLlamada) { clearInterval(timerLlamada); timerLlamada = null; }
+  var el = document.getElementById('llamadaTimer');
+  if (el) el.innerText = '00:00';
 }
 
 // Envía un broadcast por el canal Realtime del destinatario
 function enviarPorCanal(pinDestinatario, tipoEvento, payload) {
+  if (!pinDestinatario) return;
   if (typeof obtenerCanalRealtime !== 'function') return;
   var canal = obtenerCanalRealtime(pinDestinatario);
-  if (canal) canal.send({ type: 'broadcast', event: tipoEvento, payload: payload });
+  if (!canal) return;
+  var send = function() { try { canal.send({ type: 'broadcast', event: tipoEvento, payload: payload }); } catch(e) { console.warn(e); } };
+  if (typeof canalesSuscritos !== 'undefined' && canalesSuscritos[pinDestinatario]) send();
+  else if (typeof suscribirCanalRealtime === 'function') suscribirCanalRealtime(pinDestinatario).then(send).catch(function(){});
+}
+
+function _configurarPeerConnection(pc, pinRemoto) {
+  pc.ontrack = function(event) {
+    var videoRemoto = document.getElementById('videoRemoto');
+    var audioRemoto = document.getElementById('audioRemoto');
+    if (videoRemoto && event.streams[0]) {
+      videoRemoto.srcObject = event.streams[0];
+    }
+    if (audioRemoto && event.streams[0]) {
+      audioRemoto.srcObject = event.streams[0];
+    }
+  };
+
+  pc.onicecandidate = function(event) {
+    if (event.candidate) {
+      enviarPorCanal(pinRemoto, 'ice-candidate', { de: miPIN, para: pinRemoto, candidate: event.candidate });
+    }
+  };
+
+  pc.onconnectionstatechange = function() {
+    var st = pc.connectionState;
+    if (st === 'failed' || st === 'disconnected' || st === 'closed') {
+      // evitar bucle si ya colgamos
+      if (peerConnection === pc) colgarLlamada(false);
+    }
+  };
 }
 
 // Controles de la llamada: silenciar micrófono y alternar cámara
@@ -66,12 +100,14 @@ async function iniciarLlamadaWebRTC(pinDestinatario, conVideo) {
     if (!pinDestinatario) { if (typeof window.customAlert === 'function') window.customAlert('Selecciona un contacto primero.'); return; }
     if (!miPIN) { if (typeof window.customAlert === 'function') window.customAlert('No hay identidad local activa.'); return; }
     console.log('📞 Preparando llamada P2P hacia: ' + pinDestinatario);
-    llamadaConVideo = conVideo;
+    llamadaConVideo = !!conVideo;
+    pinRemotoLlamada = pinDestinatario;
+    llamanteActualPin = pinDestinatario;
 
     var panelLlamada = document.getElementById('pantallaLlamada');
     if (panelLlamada) panelLlamada.style.display = 'flex';
     iniciarContadorLlamada();
-    
+
     var txtNombre = document.getElementById('llamadaContactoNombre');
     if (txtNombre && typeof window.obtenerNombreContacto === 'function') {
       txtNombre.innerText = window.obtenerNombreContacto(pinDestinatario);
@@ -79,7 +115,7 @@ async function iniciarLlamadaWebRTC(pinDestinatario, conVideo) {
 
     localStream = await navigator.mediaDevices.getUserMedia({
       audio: true,
-      video: conVideo
+      video: !!conVideo
     });
 
     var videoLocal = document.getElementById('videoLocal');
@@ -89,37 +125,21 @@ async function iniciarLlamadaWebRTC(pinDestinatario, conVideo) {
     }
 
     peerConnection = new RTCPeerConnection(rtcConfig);
+    _configurarPeerConnection(peerConnection, pinDestinatario);
 
     localStream.getTracks().forEach(function(track) {
       peerConnection.addTrack(track, localStream);
     });
 
-    peerConnection.ontrack = function(event) {
-      var videoRemoto = document.getElementById('videoRemoto');
-      var audioRemoto = document.getElementById('audioRemoto');
-      if (videoRemoto && event.streams[0]) {
-        videoRemoto.srcObject = event.streams[0];
-      }
-      if (audioRemoto && event.streams[0]) {
-        audioRemoto.srcObject = event.streams[0];
-      }
-    };
-
-    peerConnection.onicecandidate = function(event) {
-      if (event.candidate) {
-        enviarPorCanal(pinDestinatario, 'ice-candidate', { de: miPIN, para: pinDestinatario, candidate: event.candidate });
-      }
-    };
-
     var offer = await peerConnection.createOffer();
     await peerConnection.setLocalDescription(offer);
 
-    enviarPorCanal(pinDestinatario, 'llamada-oferta', { de: miPIN, para: pinDestinatario, sdp: offer, video: conVideo });
+    enviarPorCanal(pinDestinatario, 'llamada-oferta', { de: miPIN, para: pinDestinatario, sdp: offer, video: !!conVideo });
 
   } catch (e) {
     console.error('Error al iniciar WebRTC:', e);
     if (typeof window.customAlert === 'function') window.customAlert('Fallo al acceder al hardware multimedia.');
-    colgarLlamada();
+    colgarLlamada(true);
   }
 }
 
@@ -129,6 +149,7 @@ async function iniciarLlamadaWebRTC(pinDestinatario, conVideo) {
 async function procesarOfertaLlamada(payload) {
   if (!payload || !payload.de || !payload.sdp) return;
   llamanteActualPin = payload.de;
+  pinRemotoLlamada = payload.de;
   llamadaConVideo = !!payload.video;
 
   var modal = document.getElementById('modalLlamadaEntrante');
@@ -151,13 +172,14 @@ async function procesarOfertaLlamada(payload) {
   }
 
   peerConnection = new RTCPeerConnection(rtcConfig);
+  _configurarPeerConnection(peerConnection, payload.de);
   await peerConnection.setRemoteDescription(new RTCSessionDescription(payload.sdp));
 }
 
 async function aceptarLlamadaEntrante() {
   var modal = document.getElementById('modalLlamadaEntrante');
   if (modal) modal.classList.remove('active');
-  if (!llamanteActualPin) { colgarLlamada(); return; }
+  if (!llamanteActualPin) { colgarLlamada(false); return; }
 
   try {
     var panelLlamada = document.getElementById('pantallaLlamada');
@@ -183,23 +205,6 @@ async function aceptarLlamadaEntrante() {
       peerConnection.addTrack(track, localStream);
     });
 
-    peerConnection.ontrack = function(event) {
-      var videoRemoto = document.getElementById('videoRemoto');
-      var audioRemoto = document.getElementById('audioRemoto');
-      if (videoRemoto && event.streams[0]) {
-        videoRemoto.srcObject = event.streams[0];
-      }
-      if (audioRemoto && event.streams[0]) {
-        audioRemoto.srcObject = event.streams[0];
-      }
-    };
-
-    peerConnection.onicecandidate = function(event) {
-      if (event.candidate) {
-        enviarPorCanal(llamanteActualPin, 'ice-candidate', { de: miPIN, para: llamanteActualPin, candidate: event.candidate });
-      }
-    };
-
     var answer = await peerConnection.createAnswer();
     await peerConnection.setLocalDescription(answer);
 
@@ -207,14 +212,16 @@ async function aceptarLlamadaEntrante() {
 
   } catch (e) {
     console.error('Error al aceptar llamada:', e);
-    colgarLlamada();
+    colgarLlamada(true);
   }
 }
 
 function rechazarLlamadaEntrante() {
+  var remoto = llamanteActualPin || pinRemotoLlamada;
   var modal = document.getElementById('modalLlamadaEntrante');
   if (modal) modal.classList.remove('active');
-  colgarLlamada();
+  if (remoto) enviarPorCanal(remoto, 'llamada-fin', { de: miPIN, para: remoto, motivo: 'rechazada' });
+  colgarLlamada(false);
 }
 
 async function procesarRespuestaLlamada(payload) {
@@ -235,22 +242,41 @@ async function procesarIceCandidate(payload) {
   }
 }
 
-function colgarLlamada() {
+function procesarFinLlamada(payload) {
+  // El otro lado colgó / rechazó
+  colgarLlamada(false);
+}
+
+function colgarLlamada(notificarRemoto) {
+  var remoto = pinRemotoLlamada || llamanteActualPin;
+  if (notificarRemoto !== false && remoto && miPIN) {
+    enviarPorCanal(remoto, 'llamada-fin', { de: miPIN, para: remoto, motivo: 'colgar' });
+  }
+
   if (localStream) {
-    localStream.getTracks().forEach(function(track) { track.stop(); });
+    try { localStream.getTracks().forEach(function(track) { track.stop(); }); } catch (e) {}
     localStream = null;
   }
   if (peerConnection) {
-    try { peerConnection.close(); } catch (e) { /* ignore */ }
+    try { peerConnection.ontrack = null; peerConnection.onicecandidate = null; peerConnection.onconnectionstatechange = null; peerConnection.close(); } catch (e) { /* ignore */ }
     peerConnection = null;
   }
+
   var panelLlamada = document.getElementById('pantallaLlamada');
   if (panelLlamada) panelLlamada.style.display = 'none';
+  var videoLocal = document.getElementById('videoLocal');
+  if (videoLocal) { videoLocal.srcObject = null; videoLocal.style.display = 'none'; }
+  var videoRemoto = document.getElementById('videoRemoto');
+  if (videoRemoto) { videoRemoto.srcObject = null; }
+  var audioRemoto = document.getElementById('audioRemoto');
+  if (audioRemoto) { audioRemoto.srcObject = null; }
+
   detenerContadorLlamada();
 
   var modal = document.getElementById('modalLlamadaEntrante');
   if (modal) modal.classList.remove('active');
   llamanteActualPin = null;
+  pinRemotoLlamada = null;
   llamadaConVideo = false;
 }
 
@@ -262,13 +288,14 @@ window.addEventListener('DOMContentLoaded', function() {
   if (btnRechazar) btnRechazar.addEventListener('click', rechazarLlamadaEntrante);
 
   var btnColgar = document.getElementById('btnColgar');
-  if (btnColgar) btnColgar.addEventListener('click', colgarLlamada);
+  if (btnColgar) btnColgar.addEventListener('click', function() { colgarLlamada(true); });
 });
 
 window.iniciarLlamadaWebRTC = iniciarLlamadaWebRTC;
 window.procesarOfertaLlamada = procesarOfertaLlamada;
 window.procesarRespuestaLlamada = procesarRespuestaLlamada;
 window.procesarIceCandidate = procesarIceCandidate;
+window.procesarFinLlamada = procesarFinLlamada;
 window.colgarLlamada = colgarLlamada;
 window.silenciarLlamada = silenciarLlamada;
 window.alternarCamaraLlamada = alternarCamaraLlamada;
