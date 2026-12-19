@@ -252,11 +252,45 @@
           <button class="modal-cerrar" id="btnCerrarModalAgregar">&times;</button>
         </div>
         <div class="modal-body">
+          <div class="form-group" style="display:flex; gap:8px; margin-bottom:12px;">
+            <button class="modal-btn modal-btn-secondary" id="btnMostrarMiQR" style="flex:1;">📱 Mi QR</button>
+            <button class="modal-btn modal-btn-secondary" id="btnEscanearQR" style="flex:1;">📷 Escanear QR</button>
+          </div>
           <div class="form-group">
             <label>Introduce el PIN anónimo del contacto:</label>
             <input type="text" id="nuevoContactoPin" class="modal-input" placeholder="Ej: A1B2C3D4" maxlength="8" autocomplete="off" autocorrect="off" spellcheck="false">
           </div>
           <button class="modal-btn modal-btn-primary" id="btnAgregarContacto">Agregar e Iniciar Chat</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modalMiQR" class="modal-overlay">
+      <div class="modal">
+        <div class="modal-header">
+          <div class="modal-titulo">Mi código QR</div>
+          <button class="modal-cerrar" id="btnCerrarMiQR">&times;</button>
+        </div>
+        <div class="modal-body" style="text-align:center;">
+          <div style="font-size:13px;color:#8696a0;margin-bottom:12px;">Tu contacto lo escanea y ambos quedan agregados automáticamente.</div>
+          <canvas id="miQRCanvas" style="background:#fff; padding:10px; border-radius:8px; max-width:260px; width:100%; height:auto;"></canvas>
+          <div id="miQRPinTexto" style="margin-top:10px; font-family:monospace; color:#e9edef;"></div>
+          <div style="font-size:12px;color:#8696a0;margin-top:8px;">Comparte este QR solo con personas de confianza.</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="modalEscanearQR" class="modal-overlay">
+      <div class="modal">
+        <div class="modal-header">
+          <div class="modal-titulo">Escanear QR</div>
+          <button class="modal-cerrar" id="btnCerrarEscanearQR">&times;</button>
+        </div>
+        <div class="modal-body" style="text-align:center;">
+          <div style="font-size:13px;color:#8696a0;margin-bottom:12px;">Apunta la cámara al QR de tu contacto.</div>
+          <video id="qrVideo" autoplay playsinline style="width:100%; max-width:320px; border-radius:8px; background:#000;"></video>
+          <canvas id="qrScanCanvas" style="display:none;"></canvas>
+          <div id="qrScanEstado" style="margin-top:10px; font-size:13px; color:#8696a0;">Iniciando cámara...</div>
         </div>
       </div>
     </div>
@@ -309,6 +343,7 @@
 
   </div>
 
+  <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.1/build/qrcode.min.js"></script>
   <script src="js/app.js"></script>
   <script src="js/security.js"></script>
   <script src="js/crypto.js"></script>

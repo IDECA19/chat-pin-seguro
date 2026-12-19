@@ -83,7 +83,16 @@ window.addEventListener('DOMContentLoaded', function() {
     });
   }
 
-  var btnAgregarContacto = document.getElementById('btnAgregarContacto');
+  
+  var btnMostrarMiQR = document.getElementById('btnMostrarMiQR');
+  if (btnMostrarMiQR) btnMostrarMiQR.addEventListener('click', function() { if (typeof window.mostrarMiQR === 'function') window.mostrarMiQR(); });
+  var btnEscanearQR = document.getElementById('btnEscanearQR');
+  if (btnEscanearQR) btnEscanearQR.addEventListener('click', function() { if (typeof window.iniciarEscaneoQR === 'function') window.iniciarEscaneoQR(); });
+  var btnCerrarMiQR = document.getElementById('btnCerrarMiQR');
+  if (btnCerrarMiQR) btnCerrarMiQR.addEventListener('click', function() { if (typeof window.cerrarMiQR === 'function') window.cerrarMiQR(); });
+  var btnCerrarEscanearQR = document.getElementById('btnCerrarEscanearQR');
+  if (btnCerrarEscanearQR) btnCerrarEscanearQR.addEventListener('click', function() { if (typeof window.cerrarEscaneoQR === 'function') window.cerrarEscaneoQR(); });
+var btnAgregarContacto = document.getElementById('btnAgregarContacto');
   if (btnAgregarContacto) {
     btnAgregarContacto.addEventListener('click', function() {
       if (typeof window.agregarContacto === 'function') window.agregarContacto();

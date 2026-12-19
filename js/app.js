@@ -1121,6 +1121,169 @@ async function enviarArchivoAdjunto(files) {
 // Compat: nombre anterior
 async function mostrarArchivoAdjunto(files) { return enviarArchivoAdjunto(files); }
 
+
+// ============================================
+// QR: agregar contacto rápido (mutuo)
+// ============================================
+var _qrStream = null;
+var _qrScanTimer = null;
+
+function _qrPayloadParaPin(pin) { return 'KERIX:' + String(pin || '').trim().toUpperCase(); }
+function _parsePinDesdeQR(text) {
+  if (!text) return '';
+  var t = String(text).trim();
+  var m = t.match(/KERIX:([0-9A-Fa-f]{8})/);
+  if (m) return m[1].toUpperCase();
+  m = t.match(/^([0-9A-Fa-f]{8})$/);
+  if (m) return m[1].toUpperCase();
+  return '';
+}
+
+async function mostrarMiQR() {
+  if (!miPIN) { await customAlert('No hay identidad activa.'); return; }
+  var modal = document.getElementById('modalMiQR');
+  var canvas = document.getElementById('miQRCanvas');
+  var txt = document.getElementById('miQRPinTexto');
+  if (txt) txt.innerText = miPIN;
+  if (canvas) {
+    if (window.QRCode && typeof window.QRCode.toCanvas === 'function') {
+      try {
+        await window.QRCode.toCanvas(canvas, _qrPayloadParaPin(miPIN), { width: 260, margin: 1 });
+      } catch (e) {
+        console.error('Error generando QR:', e);
+        // fallback simple
+        var ctx = canvas.getContext('2d'); canvas.width=260; canvas.height=60; ctx.fillStyle='#fff'; ctx.fillRect(0,0,260,60); ctx.fillStyle='#000'; ctx.font='16px monospace'; ctx.fillText(miPIN, 80, 35);
+      }
+    } else {
+      var ctx2 = canvas.getContext('2d'); canvas.width=260; canvas.height=60; ctx2.fillStyle='#fff'; ctx2.fillRect(0,0,260,60); ctx2.fillStyle='#000'; ctx2.font='16px monospace'; ctx2.fillText(miPIN, 80, 35);
+    }
+  }
+  if (modal) modal.classList.add('active');
+}
+function cerrarMiQR() {
+  var modal = document.getElementById('modalMiQR');
+  if (modal) modal.classList.remove('active');
+}
+
+function enviarSolicitudContacto(pinDestino) {
+  if (!pinDestino || !miPIN) return;
+  if (typeof obtenerCanalRealtime !== 'function') return;
+  var canal = obtenerCanalRealtime(pinDestino);
+  if (!canal) return;
+  var payload = { de: miPIN, para: pinDestino, nombre: '' };
+  var send = function() { canal.send({ type: 'broadcast', event: 'contact-request', payload: payload }); };
+  if (typeof canalesSuscritos !== 'undefined' && canalesSuscritos[pinDestino]) send();
+  else if (typeof suscribirCanalRealtime === 'function') suscribirCanalRealtime(pinDestino).then(send).catch(function(){});
+}
+
+async function procesarSolicitudContacto(payload) {
+  if (!payload || !payload.de) return;
+  var pinRemoto = String(payload.de).trim().toUpperCase();
+  if (!esPINValidoFormato(pinRemoto)) return;
+  if (pinRemoto === miPIN) return;
+  if (esPINBloqueado(pinRemoto)) return;
+
+  var yaExiste = !!localStorage.getItem('contacto_' + pinRemoto);
+  if (!yaExiste) {
+    guardarContactoLocal(pinRemoto, payload.nombre || '');
+    renderizarContactos();
+    renderizarListaChats();
+    // Confirmar de vuelta para que el otro también quede agregado (idempotente)
+    enviarSolicitudContacto(pinRemoto);
+    if (typeof customAlert === 'function') await customAlert('✅ Nuevo contacto agregado por QR: ' + pinRemoto, '🤝');
+  } else {
+    // Ya existe: responder por si el otro no nos tenía
+    // (no spamear demasiado; solo responder silenciosamente)
+  }
+}
+
+async function iniciarEscaneoQR() {
+  var modal = document.getElementById('modalEscanearQR');
+  var estado = document.getElementById('qrScanEstado');
+  if (modal) modal.classList.add('active');
+  if (estado) estado.innerText = 'Solicitando cámara...';
+
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      if (estado) estado.innerText = 'Cámara no disponible en este navegador.';
+      return;
+    }
+    _qrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    var video = document.getElementById('qrVideo');
+    if (video) { video.srcObject = _qrStream; await video.play().catch(function(){}); }
+    if (estado) estado.innerText = 'Escaneando...';
+
+    var detector = null;
+    if ('BarcodeDetector' in window) {
+      try { detector = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { detector = null; }
+    }
+
+    if (!detector) {
+      if (estado) estado.innerText = 'Escaneo QR no soportado en este navegador. Usa "Agregar e Iniciar Chat" manual.';
+      return;
+    }
+
+    var canvas = document.getElementById('qrScanCanvas');
+    var ctx = canvas ? canvas.getContext('2d') : null;
+    var procesando = false;
+
+    _qrScanTimer = setInterval(async function() {
+      if (procesando) return;
+      var v = document.getElementById('qrVideo');
+      if (!v || v.readyState < 2) return;
+      try {
+        var barcodes = await detector.detect(v);
+        if (barcodes && barcodes.length) {
+          var raw = barcodes[0].rawValue || '';
+          var pin = _parsePinDesdeQR(raw);
+          if (pin) {
+            procesando = true;
+            await manejarPinEscaneado(pin);
+          }
+        }
+      } catch (e) {
+        // ignorar frames fallidos
+      }
+    }, 400);
+  } catch (e) {
+    console.error('Error cámara QR:', e);
+    if (estado) estado.innerText = 'No se pudo acceder a la cámara. Revisa permisos.';
+  }
+}
+
+async function manejarPinEscaneado(pin) {
+  if (!esPINValidoFormato(pin)) { await customAlert('QR inválido.'); return; }
+  if (pin === miPIN) { await customAlert('Ese es tu propio PIN.'); return; }
+  if (esPINBloqueado(pin)) { await customAlert('Ese PIN está bloqueado.'); return; }
+
+  // Agregar localmente
+  var yaExiste = !!localStorage.getItem('contacto_' + pin);
+  if (!yaExiste) {
+    guardarContactoLocal(pin, '');
+    renderizarContactos();
+    renderizarListaChats();
+  }
+  // Enviar solicitud al otro para que nos agregue automáticamente
+  enviarSolicitudContacto(pin);
+
+  cerrarEscaneoQR();
+  cerrarModalAgregar();
+  await customAlert('✅ Contacto agregado por QR: ' + pin + (yaExiste ? '' : '\nSe envió solicitud para que también te agregue.'), '🤝');
+  abrirChat(pin);
+}
+
+function cerrarEscaneoQR() {
+  if (_qrScanTimer) { clearInterval(_qrScanTimer); _qrScanTimer = null; }
+  if (_qrStream) {
+    try { _qrStream.getTracks().forEach(function(t){ t.stop(); }); } catch (e) {}
+    _qrStream = null;
+  }
+  var video = document.getElementById('qrVideo');
+  if (video) { try { video.srcObject = null; } catch(e){} }
+  var modal = document.getElementById('modalEscanearQR');
+  if (modal) modal.classList.remove('active');
+}
+
 // Exposición Global Completa
 window.abrirMenu = abrirMenu; window.cerrarMenu = cerrarMenu; window.cambiarTab = cambiarTab; window.abrirChat = abrirChat; window.cerrarChat = cerrarChat;
 window.mostrarModalAgregar = mostrarModalAgregar; window.cerrarModalAgregar = cerrarModalAgregar; window.agregarContacto = agregarContacto;
@@ -1132,3 +1295,4 @@ window.cambiarPIN = cambiarPIN; window.resetEmergenciaCompleto = resetEmergencia
 window.abrirOpcionesChat = abrirOpcionesChat; window.cerrarModalOpcionesChat = cerrarModalOpcionesChat; window.editarAliasContacto = editarAliasContacto;
 window.bloquearContactoActual = bloquearContactoActual; window.desbloquearContactoActual = desbloquearContactoActual; window.eliminarContactoActual = eliminarContactoActual;
 window.mostrarArchivoAdjunto = mostrarArchivoAdjunto; window.esPINBloqueado = esPINBloqueado; window.mostrarPantallaBloqueo = mostrarPantallaBloqueo; window.ocultarPantallaBloqueo = ocultarPantallaBloqueo;
+window.mostrarMiQR = mostrarMiQR; window.cerrarMiQR = cerrarMiQR; window.iniciarEscaneoQR = iniciarEscaneoQR; window.cerrarEscaneoQR = cerrarEscaneoQR; window.procesarSolicitudContacto = procesarSolicitudContacto;

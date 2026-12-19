@@ -86,6 +86,13 @@ function conectarCanalRealtime() {
           window.procesarIceCandidate(response.payload);
         }
       }
+    })
+    .on('broadcast', { event: 'contact-request' }, function(response) {
+      if (response.payload && response.payload.para === pinActual()) {
+        if (typeof window.procesarSolicitudContacto === 'function') {
+          window.procesarSolicitudContacto(response.payload);
+        }
+      }
     });
 
   if (!canalesSuscritos[pinCanal]) {
