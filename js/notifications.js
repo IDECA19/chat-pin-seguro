@@ -5,7 +5,7 @@
 
 // IMPORTANTE: reemplaza con tu VAPID PUBLIC KEY real (base64url).
 // Genera el par con: npx web-push generate-vapid-keys
-var VAPID_PUBLIC_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRrc21vdGVpaWRqcHltZXh0cmdqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODExMTE5NDksImV4cCI6MjA5NjY4Nzk0OX0.V3j0zJpRAMxkxNpwIzLhWQozU2SncO5EDcDMQ7VoxmA';
+var VAPID_PUBLIC_KEY = 'sb_publishable_HuXshjcD1Je934lVgBcJtw_5kFSuGzE';
 
 async function solicitarPermisoNotificaciones() {
   if (!('Notification' in window)) {
@@ -79,7 +79,7 @@ async function registrarPushSubscription() {
       console.warn('Push no soportado en este navegador.');
       return null;
     }
-    if (!VAPID_PUBLIC_KEY || VAPID_PUBLIC_KEY === 'REEMPLAZA_CON_TU_VAPID_PUBLIC_KEY') {
+    if (!VAPID_PUBLIC_KEY || VAPID_PUBLIC_KEY === 'REEMPLAZA_CON_TU_VAPID_PUBLIC_KEY' || VAPID_PUBLIC_KEY.length < 20) {
       console.warn('VAPID_PUBLIC_KEY no configurada. Configúrala en js/notifications.js');
       return null;
     }
