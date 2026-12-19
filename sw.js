@@ -2,7 +2,7 @@
  * sw.js - Service Worker robusto para KERIX_SECURE
  */
 
-var CACHE_NAME = 'kerix-secure-v10';
+var CACHE_NAME = 'kerix-secure-v15';
 var ASSETS = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ var ASSETS = [
   './manifest.json',
   './icon.png',
   './badge.png',
+  './icon-512.png',
   './translations.js',
   './js/app.js',
   './js/crypto.js',
