@@ -399,13 +399,13 @@ async function enviarMensaje() {
     var cif = await window.cifrarMensajeE2EE(texto, clavePubContacto, clavePubPropia);
     var stringTuberiaClasico = cif.ciphertext + "|" + cif.iv + "|" + cif.wrappedKeyReceptor + "|" + cif.wrappedKeyEmisor;
 
-    var mensajeDB = { pin_remitente: miPIN, pin_destinatario: contactoActual, mensaje_cifrado: stringTuberiaClasico, nonce: null, enviado_en: new Date().toISOString(), leido: false, tipo_mensaje: 'e2ee' };
+    var mensajeDB = { pin_remitente: miPIN, pin_destinatario: contactoActual, mensaje_cifrado: stringTuberiaClasico, nonce: cif.iv, enviado_en: new Date().toISOString(), leido: false, tipo_mensaje: 'e2ee' };
     var data = null; if (typeof SupabaseMensajes !== 'undefined') data = await SupabaseMensajes.enviarMensajePayload(mensajeDB);
     var idCreado = (data && data[0]) ? data[0].id : "temp_" + Date.now();
 
     localStorage.setItem('last_msg_' + contactoActual, '🔒 Mensaje');
     appendMessageToUI(miPIN, texto, true, idCreado); input.value = ''; renderizarListaChats();
-  } catch (e) { console.error(e); }
+  } catch (e) { console.error('Error enviando mensaje:', e?.message || e, e?.details || '', e?.hint || '', e); if (typeof customAlert==='function') await customAlert('❌ No se pudo enviar el mensaje. Revisa conexión/permisos.'); }
 }
 
 async function procesarMensajeEntrante(payload) {
@@ -1099,7 +1099,7 @@ async function enviarArchivoAdjunto(files) {
       pin_remitente: miPIN,
       pin_destinatario: contactoActual,
       mensaje_cifrado: JSON.stringify(meta),
-      nonce: null,
+      nonce: meta.iv,
       enviado_en: new Date().toISOString(),
       leido: false,
       tipo_mensaje: 'file-e2ee'
