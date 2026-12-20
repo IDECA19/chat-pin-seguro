@@ -1,0 +1,9 @@
+﻿-- (Referencia rápida) Fase 4 - Borrado seguro
+-- 1) Desplegar función:
+--    supabase functions deploy delete-messages --no-verify-jwt
+-- 2) (Opcional pero recomendado) Secret dedicado para firmar challenges:
+--    supabase secrets set DELETE_PROOF_SECRET="un-secreto-largo-aleatorio"
+--    (si no se define, usa SERVICE_ROLE_KEY)
+-- 3) Cuando la función esté activa y probada, endurecer RLS:
+--    drop policy if exists "mensajes_delete_anon" on public.mensajes;
+-- 4) Verificar en la app: Limpiar chat / borrar mensaje / auto-purga / modo efímero.
