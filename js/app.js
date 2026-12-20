@@ -342,28 +342,90 @@ async function exportarConfiguracion() {
   }
 }
 
+async function _descifrarChallengeNonce(encryptedNonceB64) {
+  var privKey = await obtenerClavePrivadaActual(miPIN);
+  var bin = atob(String(encryptedNonceB64 || '').trim());
+  var bytes = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  var plainBuf = await window.crypto.subtle.decrypt({ name: 'RSA-OAEP' }, privKey, bytes.buffer);
+  return new TextDecoder().decode(plainBuf);
+}
+
+async function eliminarMensajesSeguro(opciones) {
+  opciones = opciones || {};
+  // 1) Intentar vía Edge Function (prueba de posesión de clave privada + borrado acotado)
+  if (typeof clienteSupabase !== 'undefined' && clienteSupabase && clienteSupabase.functions && typeof clienteSupabase.functions.invoke === 'function') {
+    try {
+      var ch = await clienteSupabase.functions.invoke('delete-messages', {
+        body: { action: 'challenge', pin: miPIN }
+      });
+      if (!ch.error && ch.data && ch.data.encryptedNonce && ch.data.token) {
+        var nonce = await _descifrarChallengeNonce(ch.data.encryptedNonce);
+        var del = await clienteSupabase.functions.invoke('delete-messages', {
+          body: {
+            action: 'delete',
+            pin: miPIN,
+            nonce: nonce,
+            token: ch.data.token,
+            exp: ch.data.exp,
+            scope: opciones.scope || 'chat',
+            contactoPin: opciones.contactoPin || null,
+            ids: opciones.ids || null,
+            before: opciones.before || null
+          }
+        });
+        if (!del.error && del.data && del.data.ok) {
+          return { ok: true, via: 'edge', deleted: del.data.deleted || 0 };
+        }
+        // Si la función respondió error de negocio, no hacer fallback ciego.
+        if (del.data && del.data.error) {
+          return { ok: false, via: 'edge', error: del.data.error };
+        }
+      }
+    } catch (e) {
+      console.warn('Fallo delete-messages edge, se intentará fallback:', e);
+    }
+  }
+
+  // 2) Fallback compatible (cliente directo) mientras exista policy/RLS legacy.
+  try {
+    if (typeof clienteSupabase === 'undefined' || !clienteSupabase) return { ok: false, error: 'Supabase no disponible' };
+    var q;
+    if (opciones.scope === 'ids') {
+      var ids = Array.isArray(opciones.ids) ? opciones.ids : [];
+      if (!ids.length) return { ok: true, via: 'direct', deleted: 0 };
+      q = await clienteSupabase.from('mensajes').delete().in('id', ids).or('pin_remitente.eq.' + miPIN + ',pin_destinatario.eq.' + miPIN);
+    } else if (opciones.scope === 'older_than') {
+      q = await clienteSupabase.from('mensajes').delete()
+        .lt('enviado_en', opciones.before)
+        .or('and(pin_remitente.eq.' + miPIN + ',pin_destinatario.eq.' + opciones.contactoPin + '),and(pin_remitente.eq.' + opciones.contactoPin + ',pin_destinatario.eq.' + miPIN + ')');
+    } else {
+      // chat completo
+      var r1 = await clienteSupabase.from('mensajes').delete()
+        .eq('pin_remitente', miPIN).eq('pin_destinatario', opciones.contactoPin).select('id');
+      var r2 = await clienteSupabase.from('mensajes').delete()
+        .eq('pin_remitente', opciones.contactoPin).eq('pin_destinatario', miPIN).select('id');
+      if (r1.error) throw r1.error;
+      if (r2.error) throw r2.error;
+      var n = ((r1.data && r1.data.length) || 0) + ((r2.data && r2.data.length) || 0);
+      return { ok: true, via: 'direct', deleted: n };
+    }
+    if (q.error) throw q.error;
+    return { ok: true, via: 'direct', deleted: (q.data && q.data.length) || 0 };
+  } catch (e) {
+    return { ok: false, via: 'direct', error: (e && e.message) || String(e) };
+  }
+}
+
 async function limpiarChatActual() {
   if (!contactoActual) return;
   var conf = await customConfirm('¿Vaciar por completo esta conversación en la nube?');
   if (!conf) return;
 
-  var borradoRemoto = false;
-  if (typeof clienteSupabase !== 'undefined' && clienteSupabase) {
-    try {
-      var r1 = await clienteSupabase.from('mensajes').delete()
-        .eq('pin_remitente', miPIN).eq('pin_destinatario', contactoActual).select('id');
-      var r2 = await clienteSupabase.from('mensajes').delete()
-        .eq('pin_remitente', contactoActual).eq('pin_destinatario', miPIN).select('id');
-      if (r1.error) throw r1.error;
-      if (r2.error) throw r2.error;
-      borradoRemoto = true;
-      var n = ((r1.data && r1.data.length) || 0) + ((r2.data && r2.data.length) || 0);
-      console.log('Mensajes borrados en servidor:', n);
-    } catch (e) {
-      console.error('Error borrando historial remoto:', e);
-      borradoRemoto = false;
-    }
-  }
+  var res = await eliminarMensajesSeguro({ scope: 'chat', contactoPin: contactoActual });
+  var borradoRemoto = !!(res && res.ok);
+  if (res && res.ok) console.log('Mensajes borrados en servidor:', res.deleted || 0, 'via:', res.via);
+  else console.error('Error borrando historial remoto:', res && res.error);
 
   localStorage.removeItem('last_msg_' + contactoActual);
   localStorage.removeItem(claveSyncCursor(contactoActual));
@@ -374,13 +436,17 @@ async function limpiarChatActual() {
   if (borradoRemoto) {
     await customAlert('🧹 Conversación vaciada.');
   } else {
-    await customAlert('⚠️ Se limpió la vista local, pero no se pudo borrar en el servidor (revisa conexión o políticas RLS de DELETE en Supabase).');
+    await customAlert('⚠️ Se limpió la vista local, pero no se pudo borrar en el servidor (revisa conexión/permisos o despliega la función delete-messages).');
   }
 }
 
 async function eliminarMensajeIndividual(idMensaje, elementoDom) {
   if (typeof clienteSupabase === 'undefined' || !clienteSupabase) return;
-  try { var { error } = await clienteSupabase.from('mensajes').delete().eq('id', idMensaje); if (!error && elementoDom) elementoDom.remove(); } catch(err) { console.error(err); }
+  try {
+    var res = await eliminarMensajesSeguro({ scope: 'ids', ids: [idMensaje] });
+    if (res && res.ok && elementoDom) elementoDom.remove();
+    else if (!res || !res.ok) console.error('No se pudo eliminar mensaje:', res && res.error);
+  } catch(err) { console.error(err); }
 }
 
 async function ejecutarResetEmergencia() {
@@ -548,11 +614,8 @@ async function purgarMensajesExpirados(contactoPin) {
   if (typeof clienteSupabase === 'undefined' || !clienteSupabase) return;
   try {
     var cutoff = new Date(Date.now() - (prefs.autoEliminarDias * 24 * 60 * 60 * 1000)).toISOString();
-    await clienteSupabase
-      .from('mensajes')
-      .delete()
-      .lt('enviado_en', cutoff)
-      .or('and(pin_remitente.eq.' + miPIN + ',pin_destinatario.eq.' + contactoPin + '),and(pin_remitente.eq.' + contactoPin + ',pin_destinatario.eq.' + miPIN + ')');
+    var res = await eliminarMensajesSeguro({ scope: 'older_than', contactoPin: contactoPin, before: cutoff });
+    if (!res || !res.ok) console.warn('No se pudo purgar mensajes expirados:', res && res.error);
   } catch (e) {
     console.warn('No se pudo purgar mensajes expirados:', e);
   }
@@ -587,7 +650,8 @@ async function _borrarMensajesServidor(ids) {
   if (!ids || !ids.length) return;
   if (typeof clienteSupabase === 'undefined' || !clienteSupabase) return;
   try {
-    await clienteSupabase.from('mensajes').delete().in('id', ids);
+    var res = await eliminarMensajesSeguro({ scope: 'ids', ids: ids });
+    if (!res || !res.ok) console.warn('No se pudo borrar mensajes efímeros:', res && res.error);
   } catch (e) { console.warn('No se pudo borrar mensajes efímeros:', e); }
 }
 
